@@ -53,11 +53,20 @@ The controller is told which image a cell's units use by
 `RUNNER_UNIT_IMAGE_FORGEJO_LINUX=nomercy/runner-unit-forgejo:<version>`.
 
 The GitHub unit runs `/runner/cleanup` synchronously after each job and at
-startup. It removes unused nested Docker build cache and images without an age
-limit, plus previous job workspaces, while retaining the active workspace and
-installed tools.
+startup. Routine cleanup keeps nested Docker build cache within
+`RUNNER_BUILD_CACHE_GC` (the configured cache budget) and prunes unused images
+older than `RUNNER_CLEANUP_RETENTION_DAYS` (seven days by default). It also removes
+previous job workspaces while retaining the active workspace and installed tools.
 
-Before each job, `/runner/job-started.sh` runs `job_started.py`, which does three
+It then puts back any image package a job removed (`restore_packages.py`).
+The image records its installed packages last in its build
+(`/opt/nomercy/image-packages`); whatever of them is no longer installed is
+installed again from the same repositories. A unit's root outlives its jobs,
+and `free-disk-space`'s default `large-packages` removed clang, php, mysql,
+chrome, firefox, azure-cli and gcloud from six units on 2026-11-22. When
+nothing is missing this is one `dpkg-query`; a failure never fails the job.
+
+Before each job, `/runner/job-started.sh` runs `job_started.py`, which does four
 things:
 
 1. **Refuses outside code.** First, before anything else, `runner_guard.py`

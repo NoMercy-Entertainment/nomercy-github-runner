@@ -35,7 +35,8 @@ Built on rnr-linux-1 from layers that already existed there:
 
 | Image | ID | Made of |
 | --- | --- | --- |
-| `nomercy/runner-unit-github:apt-20261130` | `sha256:2da078aa…` | `20261116-startup1` + `cleanup.py` of `cache-20261130` + `Dockerfile.apt` |
+| `nomercy/runner-unit-github:apt-20261130` | `sha256:2da078aa…` | `20261116-startup1` + `cleanup.py` of `cache-20261130` + `Dockerfile.apt` (superseded by apt2 below) |
+| `nomercy/runner-unit-github:apt2-20261130` | `sha256:ea10c8d3…` | the same, with `Dockerfile.apt`'s package restore |
 | `nomercy/runner-unit-forgejo:admission-cache-20261130` | `sha256:849c7d9b…` | `20261117-schedule2` + `cleanup.py` of `cache-20261130` |
 | `nomercy/github-runner-base:tools-20261130` | `sha256:9b7851d0…` | `tools-20261027.2` + `Dockerfile.apt`; in the job-image registry |
 
@@ -45,8 +46,8 @@ every `/runner` file equal to the live units', PHP 8.5.13 from sury, Google
 Cloud SDK 594.0.1, a plain `apt-get update` passing, entrypoint and labels
 unchanged.
 
-Fleet `unit_template`: GitHub `c98841a0…` → `2da078aa…`, Forgejo `ae06361c…`
-→ `849c7d9b…`. Forgejo labels name `tools-20261130` in the fleet,
+Fleet `unit_template`: GitHub `c98841a0…` → `2da078aa…` → `ea10c8d3…`,
+Forgejo `ae06361c…` → `849c7d9b…`. Forgejo labels name `tools-20261130` in the fleet,
 `controller.env` and `dashboard.env` (backups in
 `/etc/runner-platform/maintenance/apt-20261130/`). Runners are recreated one
 at a time, only while idle, by `/tmp/rollout-*-20261130.py` in the dashboard
@@ -81,6 +82,55 @@ container. The retry at 15:24Z succeeded. `LinuxContainerRuntime.drain` now
 takes that refusal as drained; any other refusal is still an error. The fix
 is in the source, not yet on the worker: restarting the agent drops the
 verbs in flight, so it waits until the rollout is over.
+
+github-linux-x64-8's first recreate (registration 2916) failed at 15:43Z
+with `GitHub did not confirm runner membership in the closed drain group`.
+The move had happened: a minute later GitHub listed 2916 in `drain`
+(selected, no repositories) and `drain_group_closed("drain", "2916")`
+returned true. `ForgeView.drain` reads membership once, straight after the
+move. Between the idle reading and the move the runner had also taken a job,
+which it kept running in the drain group. The loop was stopped before its
+retry (15:44:40Z) so the job could not be cut short, and now waits until
+GitHub no longer reports a runner busy before asking again.
+
+Open: let `ForgeView.drain` read the membership a few times before it gives
+up.
+
+github-linux-x64-8 then failed twice more on the saturated disk: the remove
+step's `find .../mnt/reg -xdev -mindepth 1 -delete` ran past its 120 s, and
+once the start ran past `verify_online`'s 600 s. The same `find` run by hand
+on the worker, without a timeout, took 60 s; the recreate after it
+succeeded at 17:36Z (registration 2930, PHP 8.5.13, gcloud, the patched
+Worker, `beast-unit`).
+
+## What the jobs had removed
+
+Comparing each live GitHub unit's installed packages with the image's
+(934) showed six units missing 101 to 122 of them: llvm/clang, every php
+package, mysql, azure-cli, chrome, firefox. Their apt history names the
+jobs: on 2026-11-22 11:09Z nomercy-whisper-models' `build-model` ran
+jlumbroso/free-disk-space with its default `large-packages: true`
+(`apt-get remove ^llvm-.* php.* ^mysql-.* azure-cli google-chrome-stable
+firefox ... google-cloud-cli`, then `autoremove`), and on 2026-11-14 the
+media server's `build_packages` purged `libenchant-2-2` and the
+dictionaries. A unit's root outlives its jobs, so every later job ran
+without them; recreating would only have lasted until the next such job,
+and that list includes the `gcloud` app-kmp#31 needs.
+
+`/runner/cleanup`, after every job and at start, now installs whatever of
+the image's recorded packages (`/opt/nomercy/image-packages`) is missing
+(`runner/restore_packages.py`, commit f539661). Blocking the removals
+instead would have failed the media server's release job. Proven in a
+throwaway unit: the free-disk-space removals took 935 packages to 845, the
+restore put all 935 back in 225 s, a second run took 0 s.
+
+Rolled out without recreating anything: the GitHub template is now
+`nomercy/runner-unit-github:apt2-20261130` (`sha256:ea10c8d3…`, the
+apt-20261130 layers plus the restore), and the three files (hook wrapper,
+restore script, package list) were written into all ten live GitHub units
+atomically, after checking each unit's wrapper was the previous repository
+version. Each unit restores at the end of its next job: six of them 102-123
+packages, three only `google-cloud-cli`, github-linux-x64-8 nothing.
 
 Open: let `call_and_wait` treat a timeout on the first submission of an
 asynchronous verb like a lost reply and ask again with the same key.
