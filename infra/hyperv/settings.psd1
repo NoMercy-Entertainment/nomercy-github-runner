@@ -138,6 +138,12 @@
             # The runners' own disk (one ext4 image each, and the swap file),
             # a dynamic VHDX of its own next to the OS disk.
             DataDiskGB = 2304
+            # 2026-11-30: reserve shared HDD headroom for the host/control VM.
+            # Normalized 8 KiB IOPS; applies only to the Linux data VHDX.
+            # 4096 (~32 MiB/s) left the physical array 64-91 % idle while the
+            # guest disk sat at 100 % and jobs timed out; 8192 (~64 MiB/s),
+            # tried live 21:02Z, kept the array 47-57 % idle at 2-9 ms reads.
+            DataMaximumIOPS = 8192
             Address   = '10.77.0.20'
             MgmtMac   = '00155D77140A'
             UplinkMac = '00155D77140B'

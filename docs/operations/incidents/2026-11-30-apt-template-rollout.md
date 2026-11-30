@@ -151,6 +151,26 @@ picked up a job; the drain let that job finish, the drain-group confirmation
 race failed the recreate, and the reconciler's own `cancel_drain` put the
 runner back at 19:42Z (online 19:52Z, restored in place, no recreate).
 
+## The data-disk ceiling
+
+github-linux-x64-9 was reported unhealthy at 20:45Z: buildkitd missed
+buildx's 60 s boot (media server `package (amd)`, 19:55Z) and a `dotnet test`
+stalled into hang detection (16:57Z run). Its own loop disk was at 99.9 %
+utilisation (41 % full, no kernel I/O errors) while a `git clean -ffdx` left
+by a kmp job cancelled at 19:42Z walked that job's Gradle workspace; it
+ended by itself at 20:53Z and the disk went quiet.
+
+Underneath, every runner was waiting on the data VHDX's 4096-IOPS ceiling
+set at 03:02Z: inside the VM `sdb` sat at 100 % while the physical array on
+the host was 64-91 % idle at 9 ms reads, delivering exactly the ceiling's
+32 MB/s. A bounded trial at 21:02Z (`scratchpad/elevated-queue/
+005-iops-trial-8192.ps1`, reverting to 4096 on any failure, idle below 20 %
+or reads above 30 ms) raised it to 8192 and measured three 30 s samples:
+47 %, 47 % and 57 % idle, 9.3, 2.4 and 6.0 ms reads, 64-65 MB/s. 8192 was
+kept, and `DataMaximumIOPS` in `settings.psd1` says so. In the VM the disk
+went from about 70 to about 220 operations a second and IO pressure from
+about 90 % to about 50 %; demand still exceeds what three HDDs give.
+
 ## Result
 
 All 17 runners online. Forgejo `all-runners.yml` runs 163 and 164 green on
