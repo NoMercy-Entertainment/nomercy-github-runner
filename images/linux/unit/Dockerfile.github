@@ -6,7 +6,13 @@
 #     --build-arg BASE=<the GitHub runner image> -t <name>:unit images/linux/unit
 ARG BASE=ghcr.io/nomercy-entertainment/nomercy-github-runner@sha256:1934fdb1c641fc88007f344f54acb3dc89409a852d7e87a25f21a13cf18d1436
 FROM ${BASE}
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# The unit's root outlives its jobs, so a job's `apt-get update` keeps what
+# the last one read: a base that still names the frozen ondrej/php PPA failed
+# every one after the PPA relabelled itself (GitHub #59). Built on the tools
+# image this finds nothing left to remove.
+COPY apt/php-repository.sh /tmp/php-repository.sh
+RUN sh /tmp/php-repository.sh && rm /tmp/php-repository.sh \
+    && apt-get update && apt-get install -y --no-install-recommends \
         python3 util-linux clang clang-format clang-tidy \
     && apt-get clean && rm -rf /var/lib/apt/lists/*
 

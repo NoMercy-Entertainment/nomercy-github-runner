@@ -5,7 +5,14 @@
 # GitHub unit built on this image copies it into its own tool cache at start.
 ARG BASE=ghcr.io/nomercy-entertainment/nomercy-github-runner@sha256:1934fdb1c641fc88007f344f54acb3dc89409a852d7e87a25f21a13cf18d1436
 FROM ${BASE}
-RUN apt-get update && apt-get install -y --no-install-recommends clang clang-format clang-tidy \
+# PHP from packages.sury.org, not the frozen ondrej/php PPA (apt/php-repository.sh,
+# GitHub #59). The PHP the base took from the PPA is brought up to sury's.
+COPY apt/php-repository.sh /tmp/php-repository.sh
+RUN sh /tmp/php-repository.sh && rm /tmp/php-repository.sh \
+    && apt-get update && apt-get install -y --no-install-recommends clang clang-format clang-tidy \
+    && php="$(dpkg-query -W -f '${db:Status-Abbrev} ${Package}\n' 'php*' | awk '$1 == "ii" { print $2 }')" \
+    && if [ -n "$php" ]; then apt-get install -y --only-upgrade $php; fi \
+    && php -v | head -n 1 \
     && apt-get clean && rm -rf /var/lib/apt/lists/*
 COPY toolcache/ /tmp/toolcache/
 RUN bash /tmp/toolcache/install.sh 24.04 /opt/hostedtoolcache && rm -rf /tmp/toolcache

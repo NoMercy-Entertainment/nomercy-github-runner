@@ -255,3 +255,50 @@ def test_the_github_images_say_which_origin_guard_they_carry():
     for dockerfile in ("Dockerfile.github", "Dockerfile.cleanup"):
         assert f'LABEL nomercy.origin_guard="{guard.group(1)}"' in read(dockerfile), dockerfile
     assert "nomercy.origin_guard" not in read("Dockerfile.forgejo")
+
+
+def code(text):
+    """`text` without its comment lines."""
+    return "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
+
+
+class TestThePhpRepository:
+    """ondrej/php on Launchpad froze on 2026-11-20 and relabelled itself
+    'PPA for PHP (deprecated)'; every `apt-get update` on a unit that had
+    read the old label failed with exit 100 (GitHub #59). Its packages moved
+    to packages.sury.org, and the images take PHP from there."""
+
+    SURY_FINGERPRINT = "15058500A0235D97F5D10063B188E2B695BD4743"
+
+    def script(self):
+        return code(read("apt", "php-repository.sh"))
+
+    def test_the_frozen_ppa_is_removed(self):
+        assert "ondrej-ubuntu-php-" in self.script()
+        assert "rm -f" in self.script()
+
+    def test_sury_is_trusted_for_its_own_source_only(self):
+        """The keyring package also drops its key in trusted.gpg.d, where apt
+        would accept it for every repository; only the keyring file is taken,
+        and only after its fingerprint is the one pinned here."""
+        s = self.script()
+        assert self.SURY_FINGERPRINT in s
+        assert "dpkg -i" not in s
+        assert "trusted.gpg.d" not in s
+        assert "KEYRING=/etc/apt/keyrings/sury-php.gpg" in s
+        assert "Signed-By: $KEYRING" in s
+        assert "URIs: https://packages.sury.org/php/" in s
+        assert s.index(self.SURY_FINGERPRINT) < s.index("install -m 0644")
+
+    @pytest.mark.parametrize("dockerfile", ("Dockerfile.tools", "Dockerfile.github"))
+    def test_each_noble_image_switches_before_its_apt_update(self, dockerfile):
+        df = code(read(dockerfile))
+        assert "COPY apt/php-repository.sh" in df
+        assert df.index("php-repository.sh") < df.index("apt-get update")
+
+    def test_the_base_image_never_adds_the_ppa_again(self):
+        root = os.path.dirname(os.path.dirname(os.path.dirname(UNIT)))
+        with open(os.path.join(root, "dockerfile"), encoding="utf-8") as fh:
+            base = code(fh.read())
+        assert "ppa:ondrej/php" not in base
+        assert "images/linux/unit/apt/php-repository.sh" in base

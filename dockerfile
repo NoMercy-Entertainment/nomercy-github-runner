@@ -128,11 +128,13 @@ WORKDIR /root
 
 # ── Step 1: Add all third-party repos ────────────────────────────────────────
 ARG UBUNTU_MIRROR
+# PHP from packages.sury.org: the ondrej/php PPA froze on 2026-11-20 (#59).
+COPY images/linux/unit/apt/php-repository.sh /tmp/php-repository.sh
 RUN sed -i "s|http://archive.ubuntu.com|http://${UBUNTU_MIRROR}|g" /etc/apt/sources.list.d/ubuntu.sources && apt-get update && \
     apt-get install -y --no-install-recommends \
         ca-certificates curl wget gnupg lsb-release software-properties-common && \
     add-apt-repository ppa:git-core/ppa -y && \
-    add-apt-repository ppa:ondrej/php -y && \
+    sh /tmp/php-repository.sh && rm /tmp/php-repository.sh && \
     install -m 0755 -d /etc/apt/keyrings && \
     curl -fsSL https://download.docker.com/linux/ubuntu/gpg \
         | gpg --dearmor -o /etc/apt/keyrings/docker.gpg && \

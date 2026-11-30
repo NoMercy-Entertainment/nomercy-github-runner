@@ -26,6 +26,15 @@ docker build -f images/linux/unit/Dockerfile.github \
   -t nomercy/runner-unit-github:<version> images/linux/unit
 ```
 
+PHP comes from packages.sury.org. The ondrej/php PPA froze on 2026-11-20 and
+relabelled itself 'PPA for PHP (deprecated)', and every later `apt-get update`
+on a unit that had read the old label failed with exit 100 (GitHub #59).
+`apt/php-repository.sh` removes the PPA and adds sury, signed by its keyring
+file alone once its fingerprint matches the pinned one; the root `dockerfile`,
+`Dockerfile.tools` and `Dockerfile.github` all run it before their first
+`apt-get update`, and `Dockerfile.tools` brings the base's PHP packages up to
+sury's.
+
 The controller is told which image a cell's units use by
 `RUNNER_UNIT_IMAGE_<PROVIDER>_<PLATFORM>`, for example
 `RUNNER_UNIT_IMAGE_FORGEJO_LINUX=nomercy/runner-unit-forgejo:<version>`.
