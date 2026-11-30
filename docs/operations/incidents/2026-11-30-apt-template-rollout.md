@@ -132,5 +132,30 @@ atomically, after checking each unit's wrapper was the previous repository
 version. Each unit restores at the end of its next job: six of them 102-123
 packages, three only `google-cloud-cli`, github-linux-x64-8 nothing.
 
+By 19:55Z every unit had its packages back except `google-cloud-cli`, which
+the old units could not install: they had no Google source. Adding it in
+place (`apt/google-cloud-cli.sh`, source and key only) let the next job end
+install it.
+
+The restore leaves what jobs added alone, and eight units still warned on
+every `php` call: an `enchant.so` no package owned, loaded by
+`20-enchant.ini` in all six SAPIs, whose `libenchant-2.so.2` the media
+server's purge had taken. The image has no enchant. In each unit, an
+extension that no package owns and that cannot load was removed with the ini
+files that load it (copies in `/var/backups/php-unloadable-20261130/`); all
+ten units then started php without a warning.
+
+An orchestration script I had stopped with the tool's task stop kept
+running and asked for a recreate of github-linux-x64-2 at 19:07Z, as it
+picked up a job; the drain let that job finish, the drain-group confirmation
+race failed the recreate, and the reconciler's own `cancel_drain` put the
+runner back at 19:42Z (online 19:52Z, restored in place, no recreate).
+
+## Result
+
+All 17 runners online. Forgejo `all-runners.yml` runs 163 and 164 green on
+Linux, macOS and Windows; GitHub `all-runners.yml` runs 46500514195 and
+46502795323 green on all three.
+
 Open: let `call_and_wait` treat a timeout on the first submission of an
 asynchronous verb like a lost reply and ask again with the same key.
