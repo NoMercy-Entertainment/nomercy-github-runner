@@ -33,7 +33,20 @@ on a unit that had read the old label failed with exit 100 (GitHub #59).
 file alone once its fingerprint matches the pinned one; the root `dockerfile`,
 `Dockerfile.tools` and `Dockerfile.github` all run it before their first
 `apt-get update`, and `Dockerfile.tools` brings the base's PHP packages up to
-sury's.
+sury's (`apt/php-upgrade.sh`). The same layer installs `gcloud` from Google's
+repository (`apt/google-cloud-cli.sh`, key pinned the same way), which GitHub's
+own ubuntu-24.04 has and nomercy-app-kmp's play-inspect.yml needs
+(nomercy-app-kmp#31).
+
+`Dockerfile.apt` adds only that layer to an image that has everything else,
+so a running unit or job image gets it without rebuilding its toolchains or
+losing the derivatives made on the worker since:
+
+```sh
+docker build -f images/linux/unit/Dockerfile.apt \
+  --build-arg BASE=nomercy/runner-unit-github:cache-20261130 \
+  -t nomercy/runner-unit-github:apt-20261130 images/linux/unit
+```
 
 The controller is told which image a cell's units use by
 `RUNNER_UNIT_IMAGE_<PROVIDER>_<PLATFORM>`, for example

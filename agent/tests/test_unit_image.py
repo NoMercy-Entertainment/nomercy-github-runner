@@ -290,11 +290,21 @@ class TestThePhpRepository:
         assert "URIs: https://packages.sury.org/php/" in s
         assert s.index(self.SURY_FINGERPRINT) < s.index("install -m 0644")
 
-    @pytest.mark.parametrize("dockerfile", ("Dockerfile.tools", "Dockerfile.github"))
+    @pytest.mark.parametrize("dockerfile", ("Dockerfile.tools", "Dockerfile.github", "Dockerfile.apt"))
     def test_each_noble_image_switches_before_its_apt_update(self, dockerfile):
         df = code(read(dockerfile))
-        assert "COPY apt/php-repository.sh" in df
+        assert "COPY apt/" in df
         assert df.index("php-repository.sh") < df.index("apt-get update")
+
+    @pytest.mark.parametrize("dockerfile", ("Dockerfile.tools", "Dockerfile.apt"))
+    def test_the_php_the_ppa_left_is_brought_up_to_sury(self, dockerfile):
+        df = code(read(dockerfile))
+        assert df.index("apt-get update") < df.index("php-upgrade.sh")
+
+    def test_the_upgrade_takes_only_installed_php_packages(self):
+        s = code(read("apt", "php-upgrade.sh"))
+        assert '$1 == "ii"' in s
+        assert "--only-upgrade" in s
 
     def test_the_base_image_never_adds_the_ppa_again(self):
         root = os.path.dirname(os.path.dirname(os.path.dirname(UNIT)))
@@ -302,3 +312,27 @@ class TestThePhpRepository:
             base = code(fh.read())
         assert "ppa:ondrej/php" not in base
         assert "images/linux/unit/apt/php-repository.sh" in base
+
+
+class TestGcloud:
+    """GitHub's own ubuntu-24.04 has gcloud; ours did not, and nomercy-app-kmp's
+    play-inspect.yml failed on beast-unit with `gcloud: command not found`
+    (nomercy-app-kmp#31). It comes from Google's apt repository, signed by
+    the key pinned here."""
+
+    GOOGLE_FINGERPRINT = "35BAA0B33E9EB396F59CA838C0BA5CE6DC6315A3"
+
+    def test_the_source_is_trusted_for_itself_only(self):
+        s = code(read("apt", "google-cloud-cli.sh"))
+        assert self.GOOGLE_FINGERPRINT in s
+        assert "trusted.gpg.d" not in s and "apt-key add" not in s
+        assert "Signed-By: $KEYRING" in s
+        assert "URIs: https://packages.cloud.google.com/apt" in s
+        assert s.index(self.GOOGLE_FINGERPRINT) < s.index("install -m 0644")
+
+    @pytest.mark.parametrize("dockerfile", ("Dockerfile.tools", "Dockerfile.apt"))
+    def test_each_noble_image_installs_it(self, dockerfile):
+        df = code(read(dockerfile))
+        assert df.index("google-cloud-cli.sh") < df.index("apt-get update")
+        assert re.search(r"apt-get install[^\n]*google-cloud-cli", df.replace("\\\n", " "))
+        assert "command -v gcloud" in df

@@ -1,0 +1,21 @@
+# The apt changes of Dockerfile.tools, on top of an image that already has
+# everything else: a running GitHub unit or a Forgejo job image. Rebuilding
+# those from the base takes the toolchain layer and every derivative made on
+# the worker since (the Worker startup patch, the cache policy) with it; this
+# adds one layer and leaves the rest as it is.
+#
+#   docker build -f images/linux/unit/Dockerfile.apt \
+#     --build-arg BASE=nomercy/runner-unit-github:cache-20261130 \
+#     -t nomercy/runner-unit-github:apt-20261130 images/linux/unit
+#
+# PHP from packages.sury.org instead of the frozen ondrej/php PPA, and the
+# PHP already installed brought up to it (GitHub #59); gcloud from Google's
+# repository (nomercy-app-kmp#31). Entrypoint, user and labels are the base's.
+ARG BASE
+FROM ${BASE}
+COPY apt/ /tmp/apt/
+RUN sh /tmp/apt/php-repository.sh && sh /tmp/apt/google-cloud-cli.sh \
+    && apt-get update && apt-get install -y --no-install-recommends google-cloud-cli \
+    && sh /tmp/apt/php-upgrade.sh \
+    && rm -rf /tmp/apt && apt-get clean && rm -rf /var/lib/apt/lists/* \
+    && command -v gcloud && command -v php
