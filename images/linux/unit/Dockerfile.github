@@ -50,7 +50,7 @@ COPY runner/ /runner/
 RUN chmod 0755 /runner/run /runner/register /runner/deregister \
     /runner/cleanup /runner/cleanup.sh /runner/job-started.sh /runner/maintenance \
     && chmod 0644 /runner/lib.sh /runner/job_started.py /runner/runner_guard.py \
-       /runner/toolcache.py /runner/job_images.py \
+       /runner/toolcache.py /runner/job_images.py /runner/restore_packages.py \
     && command -v jq >/dev/null
 
 # What /runner/job-started.sh restores the Android SDK from when an earlier
@@ -58,6 +58,12 @@ RUN chmod 0755 /runner/run /runner/register /runner/deregister \
 # an SDK file in place change this copy as well.
 RUN mkdir -p /opt/nomercy \
     && cp -a /usr/local/lib/android /opt/nomercy/android-sdk.pristine
+
+# What /runner/cleanup puts back when a job removed it (restore_packages.py):
+# every package installed now, at the end of the apt work.
+RUN dpkg-query -W -f='${db:Status-Abbrev}|${binary:Package}\n' \
+      | awk -F'|' '$1 ~ /^ii/ { print $2 }' > /opt/nomercy/image-packages \
+    && test -s /opt/nomercy/image-packages
 
 RUN mkdir -p /opt/actions-runner-image \
     && cp -a /root/actions-runner/. /opt/actions-runner-image/ \

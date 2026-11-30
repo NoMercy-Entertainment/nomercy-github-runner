@@ -5,4 +5,11 @@ set -uo pipefail
 timeout --kill-after=5s 300s python3 /runner/cleanup.py || {
   echo 'runner cleanup incomplete; next safe opportunity will retry' >&2
 }
+# What a job removed from the image (free-disk-space's large-packages, a
+# purge) goes back before the next job; one dpkg-query when nothing did.
+if [ -f /runner/restore_packages.py ]; then
+  timeout --kill-after=10s 1800s python3 -I -B /runner/restore_packages.py || {
+    echo 'image package restore incomplete; the next job end will retry' >&2
+  }
+fi
 exit 0

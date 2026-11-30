@@ -19,3 +19,14 @@ RUN sh /tmp/apt/php-repository.sh && sh /tmp/apt/google-cloud-cli.sh \
     && sh /tmp/apt/php-upgrade.sh \
     && rm -rf /tmp/apt && apt-get clean && rm -rf /var/lib/apt/lists/* \
     && command -v gcloud && command -v php
+# A GitHub unit's /runner/cleanup puts back what a job removed from this list
+# (runner/restore_packages.py); on a job image it is unused.
+COPY runner/restore_packages.py runner/cleanup /runner-restore/
+RUN if [ -d /runner ]; then \
+      install -m 0644 /runner-restore/restore_packages.py /runner/restore_packages.py \
+      && install -m 0755 /runner-restore/cleanup /runner/cleanup; \
+    fi \
+    && rm -rf /runner-restore && mkdir -p /opt/nomercy \
+    && dpkg-query -W -f='${db:Status-Abbrev}|${binary:Package}\n' \
+      | awk -F'|' '$1 ~ /^ii/ { print $2 }' > /opt/nomercy/image-packages \
+    && test -s /opt/nomercy/image-packages
