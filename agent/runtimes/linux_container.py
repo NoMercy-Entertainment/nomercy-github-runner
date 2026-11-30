@@ -470,7 +470,12 @@ class LinuxContainerRuntime:
         name = self._unit(runner_id)
         self._check(["update", "--restart=no", name], timeout=30)
         if self.status(runner_id).get("running"):
-            self._check(["kill", "--signal=TERM", name], timeout=30)
+            ok, out, err = self._run(["kill", "--signal=TERM", name], timeout=30)
+            # An idle runner signalled by the last pass can exit between the
+            # status read and this one, and the engine refuses to signal it:
+            # it is down, which is what the drain is for (2026-11-30).
+            if not ok and "is not running" not in (err or out or ""):
+                raise RuntimeError(err or out)
 
     def cancel_drain(self, runner_id):
         """Back into service: the restart policy restored, and the unit

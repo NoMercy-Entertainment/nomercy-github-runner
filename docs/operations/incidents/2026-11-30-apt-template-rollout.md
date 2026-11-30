@@ -1,0 +1,86 @@
+# 2026-11-30: PHP from sury, gcloud, and two templates that undid fixes
+
+## Why
+
+The ondrej/php PPA froze on 2026-11-20 and relabelled itself
+'PPA for PHP (deprecated)'. A unit whose root had read the old label failed
+every later `apt-get update` with exit 100 (GitHub #59). Its packages, PHP
+8.5 among them, are published at packages.sury.org since. nomercy-app-kmp#31
+needed `gcloud` on beast-unit, which GitHub's own ubuntu-24.04 image has.
+
+Source: `images/linux/unit/apt/` and `Dockerfile.apt` (commits 7aa69c7,
+da3082d).
+
+## What was found before rolling out
+
+The Linux fleets' templates were `cache-20261130` derivatives, documented as
+keeping each fleet's previous image. They did not:
+
+| Fleet | Template | Live units had (in place) | Template had |
+| --- | --- | --- | --- |
+| GitHub Linux | `runner-unit-github:cache-20261130` (`c98841a0`) | patched `Runner.Worker.dll` `8a68a267…` (20261116-startup1), no PPA | original DLL `5b70067b…`, the frozen PPA |
+| Forgejo Linux | `runner-unit-forgejo:cache-20261130` (`ae06361c`) | `nomercy-forgejo-runner` admission.2 `0b3f4aca…` | admission.1 `9afb5c27…` |
+
+Both were built on `20261029` / `20261027.2` alone, so any recreate would
+have dropped the Worker startup fix or the admission.2 runner. The live
+units had been patched in place and were fine.
+
+Four of the ten live GitHub units (github-linux-x64 `ecca3d18`, `fa7b0913`,
+`df926c7a`, `6547f47d`) had no `php` binary at all: the package was still
+registered, `/usr/bin/php8.5` and the alternative were gone.
+
+## What runs now
+
+Built on rnr-linux-1 from layers that already existed there:
+
+| Image | ID | Made of |
+| --- | --- | --- |
+| `nomercy/runner-unit-github:apt-20261130` | `sha256:2da078aa…` | `20261116-startup1` + `cleanup.py` of `cache-20261130` + `Dockerfile.apt` |
+| `nomercy/runner-unit-forgejo:admission-cache-20261130` | `sha256:849c7d9b…` | `20261117-schedule2` + `cleanup.py` of `cache-20261130` |
+| `nomercy/github-runner-base:tools-20261130` | `sha256:9b7851d0…` | `tools-20261027.2` + `Dockerfile.apt`; in the job-image registry |
+
+Checked in each image before use: the Worker DLL and its manifest, the
+admission binary and its link, `cleanup.py` equal to the cache template's,
+every `/runner` file equal to the live units', PHP 8.5.13 from sury, Google
+Cloud SDK 594.0.1, a plain `apt-get update` passing, entrypoint and labels
+unchanged.
+
+Fleet `unit_template`: GitHub `c98841a0…` → `2da078aa…`, Forgejo `ae06361c…`
+→ `849c7d9b…`. Forgejo labels name `tools-20261130` in the fleet,
+`controller.env` and `dashboard.env` (backups in
+`/etc/runner-platform/maintenance/apt-20261130/`). Runners are recreated one
+at a time, only while idle, by `/tmp/rollout-*-20261130.py` in the dashboard
+container (logs beside them).
+
+## The recreate that failed
+
+forgejo-linux-x64-3's first recreate failed at 14:58Z with
+`provision: create_unit: The read operation timed out` and the runner went
+offline; the provisioning compensation removed the half-made unit and kept
+its storage. A second recreate at 15:13Z succeeded (registration #80) and it
+came back on the new template.
+
+At the time the worker's data disk (`sdb`, every runner's loop disk) was at
+100 % utilisation with about one second per write and ~32 MB/s, the ceiling
+of the `DataMaximumIOPS = 4096` limit set on that VHDX the same day; IO
+pressure "full" was 87 % and the load 123, with all ten GitHub runners busy.
+The controller allows 10 s for the agent to accept an asynchronous verb
+(`AgentClient.call_and_wait`, first `call`), and a timeout there is not
+retried, although the same Idempotency-Key would make asking again safe.
+Building and pushing the images on the worker shortly before ran on the root
+disk (`sda`), which was quiet when measured.
+
+The rollout loops now retry a failed recreate after two minutes, at most
+three times per runner, and stop otherwise.
+
+forgejo-linux-x64-1's first recreate failed at 15:22Z in the drain:
+`cannot kill container: ... is not running`. The idle runner had taken the
+previous pass's SIGTERM and exited with status 0 between this pass's status
+read and its own SIGTERM, and the engine refused to signal a stopped
+container. The retry at 15:24Z succeeded. `LinuxContainerRuntime.drain` now
+takes that refusal as drained; any other refusal is still an error. The fix
+is in the source, not yet on the worker: restarting the agent drops the
+verbs in flight, so it waits until the rollout is over.
+
+Open: let `call_and_wait` treat a timeout on the first submission of an
+asynchronous verb like a lost reply and ask again with the same key.

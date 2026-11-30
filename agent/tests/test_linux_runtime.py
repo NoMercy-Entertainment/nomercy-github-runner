@@ -812,3 +812,36 @@ class TestDrain:
         docker.calls.clear()
         runtime.drain(RID)
         assert not any(c[0] == "kill" for c in docker.calls)
+
+    def test_a_unit_that_exits_before_the_signal_is_drained(self, runtime,
+                                                            docker):
+        """The drain is asked again on every pass. An idle runner the last
+        pass signalled can exit between the status read and this pass's
+        SIGTERM, and the engine then refuses the kill; the unit is where
+        the drain wanted it (forgejo-linux-x64-1, 2026-11-30)."""
+        runtime.create(RID, SPEC)
+        unit = naming.unit_name(RID)
+
+        def exits_first(args, input=None, timeout=None):
+            if args[0] == "kill":
+                docker.containers[unit]["state"] = "exited"
+                return False, "", (
+                    "Error response from daemon: cannot kill container: "
+                    f"{unit}: container 43d7a46de2fb is not running")
+            return docker(args, input=input, timeout=timeout)
+
+        runtime._run = exits_first
+        runtime.drain(RID)
+        assert runtime.status(RID)["running"] is False
+
+    def test_any_other_refused_signal_is_still_an_error(self, runtime, docker):
+        runtime.create(RID, SPEC)
+
+        def refuses(args, input=None, timeout=None):
+            if args[0] == "kill":
+                return False, "", "Error response from daemon: permission denied"
+            return docker(args, input=input, timeout=timeout)
+
+        runtime._run = refuses
+        with pytest.raises(RuntimeError, match="permission denied"):
+            runtime.drain(RID)

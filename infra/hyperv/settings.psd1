@@ -75,7 +75,7 @@
         # docker build -f images/linux/unit/Dockerfile.jammy \
         #   -t nomercy/job-ubuntu-22.04:20261027 images/linux/unit
         JobImages = @(
-            'nomercy/github-runner-base:tools-20261027.2'
+            'nomercy/github-runner-base:tools-20261130'
             'nomercy/job-ubuntu-22.04:20261027'
         )
     }
@@ -88,7 +88,11 @@
         # docker build -f images/linux/unit/Dockerfile.tools \
         #   --build-arg BASE=nomercy/github-runner-base:20261027 \
         #   -t nomercy/github-runner-base:tools-20261027.2 images/linux/unit
-        BaseImage   = 'nomercy/github-runner-base:tools-20261027.2'
+        # then the apt layer (PHP from packages.sury.org, gcloud; GitHub #59):
+        # docker build -f images/linux/unit/Dockerfile.apt \
+        #   --build-arg BASE=nomercy/github-runner-base:tools-20261027.2 \
+        #   -t nomercy/github-runner-base:tools-20261130 images/linux/unit
+        BaseImage   = 'nomercy/github-runner-base:tools-20261130'
         RunnerMemGB = 16
         DrainGroup  = 'drain'
         RunnerGroup = 'Fillz'
