@@ -80,8 +80,7 @@ previous pass's SIGTERM and exited with status 0 between this pass's status
 read and its own SIGTERM, and the engine refused to signal a stopped
 container. The retry at 15:24Z succeeded. `LinuxContainerRuntime.drain` now
 takes that refusal as drained; any other refusal is still an error. The fix
-is in the source, not yet on the worker: restarting the agent drops the
-verbs in flight, so it waits until the rollout is over.
+went onto rnr-linux-1 on 2026-12-01 at 01:18Z, with no operation open.
 
 github-linux-x64-8's first recreate (registration 2916) failed at 15:43Z
 with `GitHub did not confirm runner membership in the closed drain group`.
@@ -93,8 +92,8 @@ which it kept running in the drain group. The loop was stopped before its
 retry (15:44:40Z) so the job could not be cut short, and now waits until
 GitHub no longer reports a runner busy before asking again.
 
-Open: let `ForgeView.drain` read the membership a few times before it gives
-up.
+Since 713f80c `LiveForges.drain` reads the membership again for up to 20 s
+before it refuses.
 
 github-linux-x64-8 then failed twice more on the saturated disk: the remove
 step's `find .../mnt/reg -xdev -mindepth 1 -delete` ran past its 120 s, and
@@ -177,5 +176,36 @@ All 17 runners online. Forgejo `all-runners.yml` runs 163 and 164 green on
 Linux, macOS and Windows; GitHub `all-runners.yml` runs 46500514195 and
 46502795323 green on all three.
 
-Open: let `call_and_wait` treat a timeout on the first submission of an
-asynchronous verb like a lost reply and ask again with the same key.
+Since 713f80c `call_and_wait` treats a timeout on the first submission of
+an asynchronous verb like a lost reply and asks again with the same key
+within the deadline; an unreachable agent still fails at once.
+
+## Deployed 2026-12-01
+
+After the two jobs running at 00:38Z had finished (00:47Z) and with no
+operation open:
+
+- Controller and dashboard: `nomercy/runner-dashboard:fixes-f3cbab7`, built on
+  rnr-control from the working tree at f3cbab7 and checked file by file
+  against it (71 files); `compose.yml` backed up under
+  `/etc/runner-platform/maintenance/fixes-20261201/`; both services up at
+  01:16Z, `/health/ready` 17/17. `recovery-20261130` stays for rollback.
+  The live image had been the working tree of that morning, uncommitted;
+  everything in it is committed since (dd8dbee..f3cbab7).
+- Agent on rnr-linux-1: the five files that differed from master
+  (android_restore.py, federation-started.js, linux_container.py,
+  macos_appliance.py, macos_forgejo_admission.py) installed atomically,
+  originals in `/var/lib/runner-agent/maintenance/fixes-20261201/`, agent
+  restarted at 01:18Z; all 15 containers kept their start times, the worker
+  reported healthy with `controller_recovers_exits`. The Windows and macOS
+  agents were not touched: nothing in these changes is theirs. The macOS
+  host runs agent 1b58f9e, which lacks only `physical_bytes` (unused there)
+  and the ARM64 removal.
+- Seven 4 GB test tmpfs mounts left in `_temp` on five units by CI jobs
+  that were killed before their cleanup step were released.
+
+The Tests workflow was red on every commit since at least 2026-10-29:
+federation-started.js walked up to 64 parents and killed the first
+Runner.Worker, and its own test, whose fake worker newer Node renames
+node-MainThread, made it find the CI job's worker (f3cbab7). First green
+run: 46550605817 (agent 1433, dashboard 2614).
