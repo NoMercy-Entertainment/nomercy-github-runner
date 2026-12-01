@@ -178,7 +178,20 @@ def _forbid(why):
 
 # Reachable without a session: the sign-in page and the round trip to the IdP.
 OPEN_PATHS = {"/login", "/auth/start", "/callback", "/auth/pending",
-              "/hooks/github/jobs", "/hooks/forgejo/jobs"}
+              "/hooks/github/jobs", "/hooks/forgejo/jobs", "/health/ready"}
+
+
+@app.get("/health/ready")
+def platform_ready():
+    """Public aggregate only; no identities, tokens, jobs or remote reads."""
+    from control.readiness import platform_readiness
+    from api_v2 import control_plane, controller_health
+    service, _ = control_plane()
+    result = platform_readiness(service, controller_health())
+    response = jsonify(result)
+    response.status_code = 200 if result["ready"] else 503
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 #: API versions served. v1 is the existing surface, aliased so the new
 #: id-keyed API can land beside it instead of replacing it in one step.
