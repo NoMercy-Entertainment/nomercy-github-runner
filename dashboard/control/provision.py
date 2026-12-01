@@ -832,7 +832,9 @@ class ProvisioningFlow:
         if actual == "drained":
             return "draining" if seen == providers.BUSY else None
         if (actual in ("idle", "busy") and spec.get("desired_state") == "running"
-                and not spec.get("current_operation") and seen == providers.OFFLINE
+                and not spec.get("current_operation")
+                and (seen == providers.OFFLINE or (records is not None
+                     and provider.record_for(spec, records) is None))
                 and self._observed_shutdown(spec, provider)):
             return "stopped"
         if seen == providers.BUSY:
@@ -860,13 +862,26 @@ class ProvisioningFlow:
         self.forge_words[spec["runner_id"]] = seen
         if provider.key in self._observed_at:
             self.forge_observed_at[spec["runner_id"]] = self._observed_at[provider.key]
-        if (records is None or provider.record_for(spec, records) is None
-                or seen != providers.OFFLINE):
+        if records is None:
+            return False
+        if provider.record_for(spec, records) is None:
+            if not spec.get("registration_id") or any(
+                    record.get("name") == spec.get("display_name") for record in records):
+                return False
+            # A complete fresh list proves deletion; the stopped worker above
+            # independently proves that no listener is still serving this ID.
+            self.forge_words[spec["runner_id"]] = providers.OFFLINE
+            return True
+        if seen != providers.OFFLINE:
             return False
         return True
 
     def observe_fresh(self, spec):
         return self.observe(spec, fresh=True)
+
+    def recover_missing(self, spec):
+        from .recovery import queue_windows_registration_recovery
+        return queue_windows_registration_recovery(self, spec)
 
     def start(self, spec):
         """Started, and in service. The runtime undoes on the worker what a
@@ -877,6 +892,26 @@ class ProvisioningFlow:
         provider = self._provider(spec)
         if provider.drain_plan(spec).via_forge:
             retry.call(FORGE_DRAIN, self.forges.cancel_drain, provider, spec)
+
+    def start_step(self, spec, operation, resume=False):
+        """Advance a persisted start; cold guests never hold the whole pass."""
+        runtime = self._runtime(spec)
+        step = getattr(runtime, "resume_step" if resume else "start_step", None)
+        if step is None:
+            (self.cancel_drain if resume else self.start)(spec)
+            return True
+        from .recovery import recover_registration
+        spec = recover_registration(self, spec, operation)
+        complete = retry.call(retry.agent_fast_for(spec), step,
+                              self._ref(spec), operation["operation_id"])
+        if complete:
+            provider = self._provider(spec)
+            if provider.drain_plan(spec).via_forge:
+                retry.call(FORGE_DRAIN, self.forges.cancel_drain, provider, spec)
+        return complete
+
+    def resume_step(self, spec, operation):
+        return self.start_step(spec, operation, resume=True)
 
     def stop(self, spec):
         retry.call(AGENT_SLOW, self._runtime(spec).stop, self._ref(spec))
@@ -914,6 +949,14 @@ class ProvisioningFlow:
         """
         provider = self._provider(spec)
         if provider.drain_plan(spec).via_forge:
+            records = self._records(provider, fresh=True)
+            if (records is not None and spec.get("registration_id")
+                    and provider.record_for(spec, records) is None):
+                # A deleted registration cannot join the drain group. It is
+                # safe to continue only after the worker independently confirms
+                # the unit stopped; deletion alone never proves a job ended.
+                return retry.call(AGENT_SLOW, self.agent.running,
+                                  spec.get("host_id"), self._ref(spec)) is False
             retry.call(FORGE_DRAIN, self.forges.drain, provider, spec)
         else:
             # This waits for asynchronous maintenance completion, including

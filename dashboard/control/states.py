@@ -199,7 +199,7 @@ COMPOSITE = {
 #: (2026-09-20). Written here rather than in the service, so the machine and
 #: the reconciler agree and the generated matrix checks it.
 WALKS_FROM = {
-    "recreate": frozenset({"idle", "busy", "deregistering", "removing"}),
+    "recreate": frozenset({"idle", "busy", "stopped", "deregistering", "removing"}),
     "restart": frozenset({"busy"}),
 }
 

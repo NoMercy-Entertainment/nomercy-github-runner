@@ -228,6 +228,29 @@ class AgentRuntime:
     def start(self, ref) -> None:
         self._call("exec_unit.start", ref)
 
+    def start_step(self, ref, operation_id):
+        """Submit or revisit the same start without waiting for guest boot."""
+        return self._start_step(ref, operation_id, "exec_unit.start")
+
+    def resume_step(self, ref, operation_id):
+        return self._start_step(ref, operation_id, "exec_unit.cancel_drain")
+
+    def _start_step(self, ref, operation_id, verb):
+        answer = self.wiring.client.call(
+            self.host_id, verb, {"runner_id": runner_id_of(ref)},
+            idempotency_key=f"start:{operation_id}", operation_id=operation_id)
+        if not isinstance(answer, dict):
+            raise RuntimeError("the worker did not confirm the start request")
+        if not answer.get("accepted"):
+            return True  # synchronous older worker
+        if answer.get("state") == "failed":
+            raise AgentError(500, answer.get("error") or "start failed")
+        if answer.get("state") == "succeeded":
+            return True
+        if answer.get("state") != "running":
+            raise RuntimeError("the worker returned an unknown start state")
+        return False
+
     def stop(self, ref, timeout: int = 60) -> None:
         self._call("exec_unit.stop", ref)
 

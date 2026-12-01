@@ -241,7 +241,10 @@ class Reconciler:
                     self._converge_capacity(fleet, report)
                 except Exception as error:
                     report.errors.append((fleet["fleet_id"], str(error)))
-            for spec in self.service.specs.list():
+            # Cold QEMU guests may spend minutes replaying their filesystem.
+            # Recover the other workers before waiting for those guests.
+            for spec in sorted(self.service.specs.list(),
+                               key=lambda item: item.get("platform") == "macos"):
                 if self._maintenance_holds(report):
                     break
                 if self._lease_lost.is_set():
@@ -398,6 +401,12 @@ class Reconciler:
             if finished and finished["state"] not in OPEN:
                 self._clear_operation(spec)
                 spec = self.service.specs.get(spec["runner_id"])
+        missing = getattr(self.executor, "recover_missing", None)
+        if (operation is None and missing is not None
+                and spec.get("desired_state") == "running"
+                and not spec.get("current_operation") and missing(spec)):
+            report.did("registration_recovery", spec["runner_id"])
+            return
         if operation is None and spec["actual_state"] in ("removing", "deregistering") and spec["desired_state"] != "absent":
             if spec.get("last_error"):
                 report.held.append((spec["runner_id"], "failed recreate held: explicitly retry after resolving its error"))
@@ -806,18 +815,64 @@ class Reconciler:
         if operation:
             self._close_if_fulfilled(spec, operation, report)
 
-    def _do_start(self, spec, operation, report):
-        self._attempt(operation, "starting")
-        if spec["actual_state"] != "starting":      # a re-drive stays put
+    def _do_start(self, spec, operation, report, resume=False):
+        action = "cancel_drain" if resume else "start"
+        if operation is None:
+            # Avoid a retry storm after a storage or service failure. Explicit
+            # operator operations bypass this automatic recovery cooldown.
+            error_at = (spec.get("last_error") or "").split(" ", 1)[0]
+            try:
+                elapsed = (_now() - datetime.fromisoformat(error_at.replace("Z", "+00:00"))).total_seconds()
+                if elapsed < 300:
+                    report.held.append((spec["runner_id"], "automatic start retry waits five minutes"))
+                    return
+            except (ValueError, TypeError):
+                pass
+        # One pending boot per worker bounds simultaneous cold disk recovery.
+        for sibling in self.service.specs.list():
+            if (sibling["runner_id"] != spec["runner_id"]
+                    and sibling.get("host_id") == spec.get("host_id")
+                    and sibling.get("actual_state") in ("starting", "drained")
+                    and sibling.get("current_operation")):
+                other = self._operation(sibling)
+                if other and self.service.operations.progress(other["operation_id"]).get("start_request"):
+                    report.held.append((spec["runner_id"], "another runner on this worker is starting"))
+                    return
+        if operation is None:
+            operation, _ = self.service.operations.open(
+                action, runner_id=spec["runner_id"], requested_by="reconciler")
+            self.service.specs.update(spec["runner_id"], spec["spec_version"],
+                                      current_operation=operation["operation_id"])
+            spec = self.service.specs.get(spec["runner_id"])
+        progress = self.service.operations.progress(operation["operation_id"])
+        if not progress.get("start_request"):
+            self._attempt(operation, "starting")
+            self.service.operations.merge_progress(operation["operation_id"],
+                lambda value: dict(value, start_request=True))
+        if not resume and spec["actual_state"] != "starting":
             spec = self._move(spec, "starting")
         try:
-            self.executor.start(spec)
+            if _iso(_now()) >= operation["deadline_at"]:
+                raise TimeoutError("worker start did not finish before the operation deadline")
+            step = getattr(self.executor, "resume_step" if resume else "start_step", None)
+            if step is not None:
+                if step(spec, operation) is False:
+                    report.held.append((spec["runner_id"], "worker start is in progress"))
+                    return
+            else:
+                (self.executor.cancel_drain if resume else self.executor.start)(spec)
         except Exception as e:                  # noqa: BLE001
-            self._fail(spec, operation, e, report, "start")
+            self._fail(spec, operation, e, report, action)
+            return
+        # Registration recovery may have recorded a new identity meanwhile.
+        spec = self.service.specs.get(spec["runner_id"])
+        if spec.get("current_operation") != operation["operation_id"]:
+            report.held.append((spec["runner_id"], "start operation changed before completion"))
             return
         self._move(spec, "idle")
-        self._advance(operation, "started")
-        report.did("start", spec["runner_id"])
+        if not resume:
+            self._advance(operation, "started")
+        report.did(action, spec["runner_id"])
 
     def _do_stop(self, spec, operation, report):
         self._attempt(operation, "stopping")
@@ -854,14 +909,7 @@ class Reconciler:
         report.did("drain", spec["runner_id"])
 
     def _do_cancel_drain(self, spec, operation, report):
-        self._attempt(operation, "cancelling drain")
-        try:
-            self.executor.cancel_drain(spec)
-        except Exception as e:                  # noqa: BLE001
-            self._fail(spec, operation, e, report, "cancel drain")
-            return
-        self._move(spec, "idle")
-        report.did("cancel_drain", spec["runner_id"])
+        self._do_start(spec, operation, report, resume=True)
 
     def _do_withdraw(self, spec, operation, report):
         """A planned runner exists only on paper. Nothing to deregister,

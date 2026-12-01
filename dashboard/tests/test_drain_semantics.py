@@ -73,6 +73,28 @@ class TestTheServiceRefusesWithTheReason:
 
 
 class TestDrainWhileBusy:
+    def test_deleted_registration_can_drain_only_after_unit_stopped(self, world):
+        service, flow, agent, forges, reconciler = world
+        spec = serving(world)
+        forges.forget(spec["registration_id"])
+        forges.drain_ok = False
+
+        assert flow.drain(spec) is False
+        assert unit_calls() == []
+
+        flow.stop(spec)
+        assert flow.drain(spec) is True
+
+    def test_unreadable_forge_cannot_prove_deleted_registration(self, world, monkeypatch):
+        service, flow, agent, forges, reconciler = world
+        spec = serving(world)
+        flow.stop(spec)
+        monkeypatch.setattr(forges, "records", lambda provider: None)
+        forges.drain_ok = False
+
+        with pytest.raises(RuntimeError, match="did not confirm"):
+            flow.drain(spec)
+
     def test_the_job_finishes_and_nothing_is_stopped_meanwhile(self, world):
         service, flow, agent, forges, reconciler = world
         spec = working(world)

@@ -50,6 +50,7 @@ class Policy:
 
 AGENT_FAST = Policy("agent-fast", 10, 2, (1, 3))
 AGENT_WINDOWS_X64 = Policy("agent-fast-windows-x64", 45, 0)
+AGENT_MACOS = Policy("agent-fast-macos", 90, 0)
 AGENT_SLOW = Policy("agent-slow", 1800, 0)
 FORGE_REGISTRATION = Policy("forge-registration", 20, 2, (2, 6))
 FORGE_STATUS = Policy("forge-status", 20, 0)
@@ -59,11 +60,13 @@ HEARTBEAT = Policy("heartbeat", 5, 0)
 
 
 def agent_fast_for(target):
-    """Allow slow Windows service reads without overlapping retries."""
+    """Allow bounded native guest reads without overlapping retries."""
     target = target or {}
     windows = target.get("platform") == "windows" or target.get("kind") == "windows-process"
     if windows:
         return AGENT_WINDOWS_X64
+    if target.get("platform") == "macos" or target.get("kind") in ("macos-appliance", "macos-appliance-host"):
+        return AGENT_MACOS
     return AGENT_FAST
 
 #: Keyed by the "Call" column of the design's table, so the test can line each

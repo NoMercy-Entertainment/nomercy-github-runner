@@ -52,6 +52,14 @@ def clear(world, spec, key=None):
     service, flow, agent, forges, reconciler = world
     op = service.clear_cache(spec["runner_id"], idempotency_key=key)
     passes(service, reconciler, 3)
+    # The clear's own drain is undone by a cancel_drain, which submits its
+    # start on one pass and completes on the next (reconciler._do_start since
+    # 2026-11-30): settle it, boundedly, before the next request.
+    for _ in range(5):
+        if not any(o["state"] in ("pending", "running")
+                   for o in service.operations.list(limit=50)):
+            break
+        passes(service, reconciler, 1)
     return op
 
 

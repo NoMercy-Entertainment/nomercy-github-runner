@@ -74,6 +74,35 @@ def live(service, fid=GH):
             if s["actual_state"] != "absent"]
 
 
+def test_cold_macos_start_does_not_delay_recovering_linux(world):
+    service, executor, reconciler = world
+    mac = fleet_id("github", "macos", "x64")
+    service.scale_up(mac)
+    converge(service, reconciler)
+    service.scale_up(FJ)
+    converge(service, reconciler)
+    mac_id = live(service, mac)[0]["runner_id"]
+    linux_id = live(service, FJ)[0]["runner_id"]
+    for rid in (mac_id, linux_id):
+        spec = service.specs.get(rid)
+        service.specs.update(rid, spec["spec_version"], actual_state="stopped")
+    executor.calls.clear()
+    original_start = executor.start
+
+    def cold_start(spec):
+        original_start(spec)
+        if spec["runner_id"] == mac_id:
+            raise RuntimeError("macOS guest was not ready within 600s")
+
+    executor.start = cold_start
+    report = reconciler.pass_once()
+
+    starts = [call[1] for call in executor.calls if call[0] == "start"]
+    assert starts == [linux_id, mac_id]
+    assert service.specs.get(linux_id)["actual_state"] == "idle"
+    assert any(rid == mac_id for rid, error in report.errors)
+
+
 class TestConvergesUp:
     def test_maintenance_enabled_during_a_pass_holds_the_next_runner(self, world):
         service, executor, reconciler = world
