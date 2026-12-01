@@ -948,6 +948,17 @@ class MacRegistrar:
         entry = self._entry(runner_id, "register")
         if not self._fs.exists(entry):
             raise RuntimeError("the instance has no registration entry point")
+        if plan.get("replace") is True:
+            root = posixpath.dirname(entry)
+            if self._fs.read_text(posixpath.join(root, "provider")).strip() == "github":
+                ok, processes, _ = self._run(["/bin/ps", "-axo", "comm"], timeout=30)
+                if not ok or any(line.strip().rsplit("/", 1)[-1] == "Runner.Worker"
+                                 for line in processes.splitlines()):
+                    raise RuntimeError("registration replacement held: worker activity is active or unknown")
+                # Older immutable guest templates clear only ordinary files.
+                # Keep replacement correct without rebuilding a live base disk.
+                for name in (".runner_migrated", ".credentials_migrated"):
+                    self._fs.remove(posixpath.join(root, "agent", name))
         ok, out, err = self._run([entry], input=json.dumps(plan), timeout=120)
         if not ok:
             raise RuntimeError(err or "registration failed")

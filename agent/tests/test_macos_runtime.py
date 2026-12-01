@@ -523,6 +523,37 @@ class TestClearCache:
 
 
 class TestRegistrar:
+    @pytest.mark.parametrize('replace', [False, True])
+    def test_replacement_handles_migrated_state_in_older_guest_templates(
+            self, runtime, registrar, guest, replace):
+        runtime.create(RID, SPEC)
+        root = runtime.paths(RID)['reg']
+        guest.write_text(root + '/provider', 'github')
+        guest.makedirs(root + '/agent')
+        paths = [root + '/agent/' + name for name in ('.runner_migrated', '.credentials_migrated')]
+        for path in paths:
+            guest.write_text(path, 'old-test-state')
+        original = registrar._run
+        registrar._run = lambda args, **kwargs: ((True, '/sbin/launchd\n', '')
+            if args == ['/bin/ps', '-axo', 'comm'] else original(args, **kwargs))
+        registrar.register(RID, dict(PLAN, replace=replace))
+        assert all(guest.exists(path) == (not replace) for path in paths)
+
+    @pytest.mark.parametrize('answer', [(False, '', 'unreachable'),
+        (True, '/Users/runner/agent/bin/Runner.Worker\n', '')])
+    def test_replacement_preserves_migrated_files_when_worker_activity_is_uncertain(
+            self, runtime, registrar, guest, answer):
+        runtime.create(RID, SPEC)
+        root = runtime.paths(RID)['reg']
+        guest.write_text(root + '/provider', 'github')
+        guest.makedirs(root + '/agent')
+        path = root + '/agent/.runner_migrated'
+        guest.write_text(path, 'old-test-state')
+        registrar._run = lambda *args, **kwargs: answer
+        with pytest.raises(RuntimeError, match='worker activity'):
+            registrar.register(RID, dict(PLAN, replace=True))
+        assert guest.exists(path)
+
     def test_the_plan_goes_on_stdin_and_never_in_argv(self, runtime,
                                                       registrar, guest):
         runtime.create(RID, SPEC)

@@ -21,7 +21,9 @@ def register(plan, root):
         raise ValueError("registration requires a forge URL and token")
     if plan.get("replace"):
         # The controller has already removed the prior forge registration.
-        for name in (".runner", ".credentials", ".credentials_rsaparams"):
+        # The listener also treats its migrated files as configured.
+        for name in (".runner", ".runner_migrated", ".credentials",
+                     ".credentials_migrated", ".credentials_rsaparams"):
             (home / name).unlink(missing_ok=True)
     env = dict(os.environ)
     if provider == "github":
