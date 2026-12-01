@@ -52,6 +52,16 @@ def run_argv(docker):
     return next(c for c in docker.calls if c[0] == "run")
 
 
+def test_bulk_cpu_telemetry_does_not_probe_runner_filesystems(runtime):
+    from types import SimpleNamespace
+    runtime.create(RID, SPEC)
+    runtime._storage = SimpleNamespace(telemetry=lambda rid: pytest.fail('light CPU sample must not read filesystem headers'))
+    measured = runtime.telemetry_all([RID])
+    assert RID in measured
+    assert runtime.separate_telemetry is True
+    assert 'disk_limit_enforced' not in measured[RID]
+
+
 def test_worker_startup_margin_cannot_be_lowered_by_a_spec(runtime, docker):
     runtime.create(RID, dict(SPEC, env={'GITHUB_ACTIONS_RUNNER_CHANNEL_TIMEOUT': '30'}))
     assert docker.containers[naming.unit_name(RID)]['env']['GITHUB_ACTIONS_RUNNER_CHANNEL_TIMEOUT'] == '300'
@@ -803,7 +813,7 @@ class TestDrain:
         runtime.drain(RID)
         runtime.cancel_drain(RID)
         assert runtime.status(RID)["running"] is True
-        assert docker.containers[naming.unit_name(RID)]["restart"] ==             "unless-stopped"
+        assert docker.containers[naming.unit_name(RID)]["restart"] == "no"
 
     def test_draining_a_stopped_unit_only_keeps_it_down(self, runtime,
                                                         docker):

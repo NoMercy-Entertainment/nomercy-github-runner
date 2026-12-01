@@ -141,8 +141,17 @@ def test_3_cancel_drain_accepts_work_again(harness):
     harness.runtime.start(rid)
     assert harness.offer_job(rid) is True, "started after a drain, it serves"
     harness.runner_exits(rid)
-    assert harness.offer_job(rid) is True, \
-        "and a drain no longer keeps it down when its runner exits"
+    if harness.runtime.capabilities().get("controller_recovers_exits"):
+        # The runtime leaves an exited unit down and says so; the
+        # controller's start brings it back (dashboard reconciler).
+        assert harness.runtime.status(rid)["running"] is False, \
+            "a runtime that leaves recovery to the controller must not restart it itself"
+        harness.runtime.start(rid)
+        assert harness.offer_job(rid) is True, \
+            "and the controller's start puts it back in service"
+    else:
+        assert harness.offer_job(rid) is True, \
+            "and a drain no longer keeps it down when its runner exits"
 
 
 # ---------------------------------------------------------------------------

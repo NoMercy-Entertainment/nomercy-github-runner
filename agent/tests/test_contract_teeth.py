@@ -206,20 +206,32 @@ class DrainsByKilling(LinuxContainerRuntime):
 
 
 class DrainsButComesBack(LinuxContainerRuntime):
-    """Signals the runner but leaves the restart policy on, so the engine
-    brings it straight back to take the next job."""
+    """Signals the runner but leaves a restart policy on, so the engine
+    brings it straight back to take the next job. Units are created with
+    policy `no` since 2026-11-30; this one turns it on after creating, as a
+    regression to `unless-stopped` would."""
+
+    def create(self, runner_id, spec):
+        handle = super().create(runner_id, spec)
+        self._check(["update", "--restart=unless-stopped",
+                     naming.unit_name(runner_id)], timeout=30)
+        return handle
 
     def drain(self, runner_id):
         self._check(["kill", "--signal=TERM",
                      naming.unit_name(runner_id)], timeout=30)
 
 
-class StartsButStaysDrained(LinuxContainerRuntime):
-    """Starts the unit and leaves the restart policy a drain took off, so
-    the first time its runner exits it stays down."""
+class StartsWithEngineRestart(LinuxContainerRuntime):
+    """Says the controller recovers exits, and its start turns the engine's
+    restart policy back on: the engine and the controller would both bring
+    the unit back, racing its loop mounts - what policy `no` replaced
+    (2026-11-30). A Linux drain leaves nothing for a start to undo since."""
 
     def start(self, runner_id):
-        self._check(["start", naming.unit_name(runner_id)], timeout=60)
+        name = naming.unit_name(runner_id)
+        self._check(["update", "--restart=unless-stopped", name], timeout=30)
+        self._check(["start", name], timeout=60)
 
 
 class WinStartsButStaysDrained(WindowsProcessRuntime):
@@ -260,13 +272,14 @@ def test_claiming_a_capability_it_does_not_have_fails(broken):
 
 
 @pytest.mark.parametrize("make", [
-    lambda: harness_with(StartsButStaysDrained),
+    lambda: harness_with(StartsWithEngineRestart),
     lambda: windows_harness_with(WinStartsButStaysDrained),
-], ids=["linux", "windows"])
+], ids=["linux-engine-restart", "windows-stays-drained"])
 def test_a_start_that_leaves_the_drain_in_place_fails(make):
-    """A restart of a busy runner is drain, stop, start. A start that does
-    not undo the drain leaves a runner that serves until its first exit, or
-    not at all."""
+    """A restart of a busy runner is drain, stop, start. On Windows a start
+    that does not undo the drain leaves a runner that serves until its first
+    exit, or not at all; on Linux a start must not hand recovery back to the
+    engine while the controller owns it."""
     with pytest.raises(AssertionError):
         suite.test_3_cancel_drain_accepts_work_again(make())
 

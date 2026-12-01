@@ -233,6 +233,8 @@ def memory_bytes(value):
 
 class LinuxContainerRuntime:
     kind = "linux-container"
+    # Docker process observations must stay fresh while usage probes wait.
+    separate_telemetry = True
 
     def __init__(self, run=None, adopted=None, storage=None, readonly_root=None, guard_check=None):
         self._run = run or _docker
@@ -335,7 +337,7 @@ class LinuxContainerRuntime:
                 # The nested engine needs it; nothing else in the spec can
                 # ask for more.
                 "--privileged",
-                "--restart", "unless-stopped",
+                "--restart", "no",
                 "--log-driver", "local", "--log-opt", "max-size=10m",
                 "--log-opt", "max-file=3",
                 "--stop-timeout", str(spec.get("stop_timeout", STOP_TIMEOUT)),
@@ -370,6 +372,7 @@ class LinuxContainerRuntime:
             if "already in use" in err:
                 return name                 # another create won; adopt
             raise RuntimeError(err or out or "docker run failed")
+        self._prepare_android_restore(rid)
         return name
 
     def _gone(self, rid, wait=None):
@@ -425,12 +428,27 @@ class LinuxContainerRuntime:
         return self._start(runner_id)
 
     def _start(self, runner_id):
-        """Started, and in service. The restart policy a drain takes off is
-        put back first, so a unit started after a drain is not left one exit
-        away from staying down."""
+        """The controller recovers exits after verifying owned storage.
+
+        Docker must not race loop mounts at boot or start every runner at once.
+        """
         name = self._unit(runner_id)
-        self._check(["update", "--restart=unless-stopped", name], timeout=30)
+        self._check(["update", "--restart=no", name], timeout=30)
         self._check(["start", name], timeout=60)
+        self._prepare_android_restore(runner_id)
+
+    def _prepare_android_restore(self, runner_id):
+        """Set up a private metadata-only SDK restore view after each boot."""
+        source = Path(__file__).resolve().parents[1] / 'android_restore.py'
+        if not source.is_file():
+            return
+        ok, _, error = self._run(['exec', '-i', self._unit(runner_id),
+                                  'python3', '-I', '-B', '-'],
+                                 input=source.read_text(encoding='utf-8'), timeout=180)
+        if not ok:
+            import logging
+            logging.getLogger(__name__).warning('SDK link view unavailable for %s: %s',
+                                                runner_id, error[:200])
 
     def stop(self, runner_id):
         """SIGTERM with a grace period long enough to deregister."""
@@ -694,9 +712,9 @@ class LinuxContainerRuntime:
             if rid in found:
                 found[rid].update(limits)
                 found[rid]["host_cores"] = os.cpu_count()
-        for rid in runner_ids:
-            if self._storage:
-                self._storage_telemetry(rid, found.setdefault(rid, {}))
+        # Disk usage belongs to the deep disk_usage probe. Calling blkid on
+        # every mounted image here serialized each light heartbeat behind
+        # active CI writes; these fields were discarded by LIGHT_KEYS anyway.
         return found
 
     def _cores(self, names):
@@ -1084,6 +1102,12 @@ class LinuxContainerRuntime:
                 "disk_quota": self._storage is not None,
                 # OPEN-7: a graceful stop that stays stopped.
                 "supports_drain": True,
+                # Units run with restart policy `no` (2026-11-30): a runner
+                # that exits stays down here, and the controller starts it
+                # again once the unit's storage is verified, one cold boot
+                # per worker at a time. The engine racing the loop mounts at
+                # boot is what this replaced.
+                "controller_recovers_exits": True,
                 "clear_cache": True,
                 "cache_scopes": sorted(SUPPORTED_SCOPES),
                 # What a pinned window is cut from: the controller staggers

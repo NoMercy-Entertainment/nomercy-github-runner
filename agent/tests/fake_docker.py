@@ -437,6 +437,8 @@ class FakeDocker:
         if c["state"] != "running":
             return False, "", f"Error response from daemon: container " \
                               f"{name} is not running"
+        if cmd == ["python3", "-I", "-B", "-"]:
+            return True, '{"status": "not-applicable"}', ""
         vol_at = {path: vol for vol, path in c["mounts"].items()}
 
         def volume_for(path):
