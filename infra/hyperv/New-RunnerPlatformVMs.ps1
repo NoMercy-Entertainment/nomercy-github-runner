@@ -134,7 +134,11 @@ foreach ($name in $order) {
         if (-not (Test-Path $dataDisk)) {
             New-VHD -Path $dataDisk -Dynamic -SizeBytes ([uint64]$spec.DataDiskGB * 1GB) | Out-Null
         }
-        Add-VMHardDiskDrive -VMName $name -ControllerType SCSI -Path $dataDisk
+        $dataIo = @{}
+        if ($spec.ContainsKey('DataMaximumIOPS')) {
+            $dataIo.MaximumIOPS = [uint64]$spec.DataMaximumIOPS
+        }
+        Add-VMHardDiskDrive -VMName $name -ControllerType SCSI -Path $dataDisk @dataIo
     }
     Set-VMFirmware -VMName $name -EnableSecureBoot On -SecureBootTemplate 'MicrosoftUEFICertificateAuthority'
     Add-VMDvdDrive -VMName $name -Path $seed

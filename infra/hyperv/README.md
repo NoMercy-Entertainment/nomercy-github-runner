@@ -81,6 +81,17 @@ sudo docker exec rnr-controller python -m control status
 
 ## Rollback
 
+The Linux data disk's shared-HDD I/O budget is separate from platform removal.
+`Set-RunnerStorageIoPolicy.ps1 -CheckOnly` reads it; running the script elevated
+applies `DataMaximumIOPS` from `settings.psd1` to the existing owned disk without
+stopping the VM. The current budget is 8192 normalized IOPS, about 64 MiB/s for
+large combined reads/writes (4096 until a bounded trial on 2026-11-30 showed the
+physical array keeping 47-57 % idle at 8192). Disk-heavy builds may take longer to preserve host
+and control-plane responsiveness. `-MaximumIOPS 0` explicitly restores unlimited
+I/O; the ordinary invocation reinstalls the configured budget. Hyper-V persists
+the value and new VM provisioning uses it too. See
+[the incident record](../../docs/operations/incidents/2026-11-30-host-hang-and-runners.md).
+
 ```powershell
 # ELEVATED. Refuses while a worker still holds runners: scale their fleets to 0
 # first, so their records are deleted at the forge.
