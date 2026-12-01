@@ -22,3 +22,7 @@ infra/windows/templates/*/agent/
 
 # session work queue for elevated jobs, never committed
 scratchpad/
+
+# .NET build output of the Worker startup probe.
+images/github-worker-startup/tests/bin/
+images/github-worker-startup/tests/obj/
