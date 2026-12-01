@@ -40,29 +40,38 @@ function processes() {
   return rows;
 }
 
+// The runner starts a .js hook with its own node, directly or through one node
+// launcher (macOS's macos-run-invoker.js). Newer Node names its main thread
+// `node-MainThread`, which is what ps then reports for the process.
+const LAUNCHER = /^node(\.exe|-MainThread)?$/;
+
 function endWorker() {
+  // Only the Runner.Worker that started this hook is ended: the direct
+  // parent, or the parent of one node launcher. Anything else in between -
+  // a shell, a test, a step running the hook inside a job - means this is not
+  // a hook the runner started, and nothing is killed. Walking further up once
+  // found and killed the Runner.Worker of the CI job running this hook's own
+  // tests (2026-12-01). Never Runner.Listener.
   const rows = processes();
   let pid = process.ppid;
-  for (let depth = 0; depth < 64 && pid > 1; depth++) {
-    const row = rows.get(pid);
-    if (!row) break;
-    if (["Runner.Worker", "Runner.Worker.exe"].includes(row.name)) {
-      // Fence PID reuse: the same parent chain, name and creation time must
-      // still identify the job worker, never its listener or another process.
-      const current = processes();
-      let parent = process.ppid;
-      for (let check = 0; check < 64 && parent > 1; check++) {
-        const entry = current.get(parent);
-        if (parent === pid && entry?.name === row.name && entry?.born === row.born) {
-          process.kill(pid, "SIGKILL");
-          return true;
-        }
-        if (!entry) break;
-        parent = entry.parent;
-      }
-      return false;
-    }
+  let row = rows.get(pid);
+  if (row && LAUNCHER.test(row.name)) {
     pid = row.parent;
+    row = rows.get(pid);
+  }
+  if (!row || pid <= 1 || !["Runner.Worker", "Runner.Worker.exe"].includes(row.name)) return false;
+  // Fence PID reuse: the same parent chain, name and creation time must
+  // still identify the job worker, never its listener or another process.
+  const current = processes();
+  let parent = process.ppid;
+  for (let check = 0; check < 2 && parent > 1; check++) {
+    const entry = current.get(parent);
+    if (parent === pid && entry?.name === row.name && entry?.born === row.born) {
+      process.kill(pid, "SIGKILL");
+      return true;
+    }
+    if (!entry) break;
+    parent = entry.parent;
   }
   return false;
 }
