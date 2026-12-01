@@ -81,8 +81,18 @@ things:
    A unit's root is writable and outlives its jobs, so a workflow that runs
    `free-disk-space` with `android: true` used to take the SDK away from
    every later job on that runner (GitHub #13). The job is told with a
-   `::warning`. This takes about 4 s per job when nothing is missing, and
-   about 12 s after a full wipe.
+   `::warning`. A complete restore formerly copied 45,938 files containing
+   1.38 GB of SDK payload, including before jobs that do not use Android.
+   On managed GitHub Linux units the agent now prepares a private SDK view
+   using `agent/android_restore.py` after container creation/start. The guarded
+   hook is unchanged: it restores links to the existing image payload instead
+   of copying that payload. Directories remain real, so recursively deleting
+   the live SDK cannot recursively delete the backing files. Small executable
+   scripts remain real files so SDK tools resolve the live install location.
+   Existing live SDK files are preserved. The view uses a bounded 64 MiB tmpfs
+   in the container's private mount namespace and is recreated after a stop.
+   If preparation is unavailable, the runtime reports a warning and the
+   original restoration behavior remains available.
 3. **Puts the PHP alternatives back.** A job that asks setup-php for another
    PHP installs it into the unit's root and points `php`, `phar`,
    `phar.phar`, `php-config` and `phpize` at it; every later job on that
@@ -101,9 +111,10 @@ things:
 Only those deliberate refusals fail a job. A fault in the hook itself is
 reported as a warning.
 
-The running fleet uses `nomercy/runner-unit-github:20261029`, built with
-`Dockerfile.cleanup` from `runner-unit-github:20261027.2` (the hooks
-refreshed, the toolchain layer untouched). Forgejo has no job
+The November 30 fleet defaults use the local `cache-20261130` derivatives of
+the previous images, retaining their toolchains and patched GitHub Worker.
+Existing healthy containers were updated in place without recreation; their
+original image identities remain recorded. Forgejo has no job
 hooks: it runs the cleanup only at unit startup. Windows and macOS GitHub
 runners get the same disk guard from the agent itself:
 `docs/operations/runner-job-hooks.md`.

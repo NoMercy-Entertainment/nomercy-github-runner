@@ -71,9 +71,11 @@ def cleanup(env=None):
     if "diagnostics" in scopes:
         remove_old(logs / "diagnostics", days * 86400)
     if "engine-build-cache" in scopes:
-        docker("builder", "prune", "-af")
+        # Keep reusable layers within the same budget as the daemon's GC.
+        docker("builder", "prune", "-af", "--keep-storage",
+               env.get("RUNNER_BUILD_CACHE_GC", "42949672960B"))
     if "engine-images-unused" in scopes:
-        docker("image", "prune", "-af")
+        docker("image", "prune", "-af", "--filter", f"until={days * 24}h")
 
 
 if __name__ == "__main__":

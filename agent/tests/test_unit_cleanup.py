@@ -53,22 +53,32 @@ def test_live_nested_container_preserves_files_but_prunes_unused_engine_data(tmp
     monkeypatch.setattr(cleanup, "docker", docker)
     cleanup.cleanup({"RUNNER_WORK_DIR": str(tmp_path)})
     assert artifact.exists()
-    assert ("builder", "prune", "-af") in calls
-    assert ("image", "prune", "-af") in calls
+    assert ("builder", "prune", "-af", "--keep-storage", "42949672960B") in calls
+    assert ("image", "prune", "-af", "--filter", "until=168h") in calls
 
 
-def test_completed_job_prunes_all_unused_build_cache(monkeypatch):
+def test_completed_job_keeps_build_cache_within_its_budget(monkeypatch):
     calls = []
     def docker(*args):
         calls.append(args)
         return ""
     monkeypatch.setattr(cleanup, "docker", docker)
     cleanup.cleanup({"RUNNER_CLEANUP_SCOPES": "engine-build-cache,engine-images-unused"})
-    assert calls == [("ps", "-q"), ("builder", "prune", "-af"),
-                     ("image", "prune", "-af")]
+    assert calls == [("ps", "-q"),
+                     ("builder", "prune", "-af", "--keep-storage", "42949672960B"),
+                     ("image", "prune", "-af", "--filter", "until=168h")]
     calls.clear()
     cleanup.cleanup({"RUNNER_CLEANUP_ENABLED": "0"})
     assert calls == []
+
+
+def test_configured_cache_budget_and_image_retention_are_respected(monkeypatch):
+    calls = []
+    monkeypatch.setattr(cleanup, "docker", lambda *args: calls.append(args) or "")
+    cleanup.cleanup({"RUNNER_CLEANUP_SCOPES": "engine-build-cache,engine-images-unused",
+                     "RUNNER_BUILD_CACHE_GC": "20GB", "RUNNER_CLEANUP_RETENTION_DAYS": "3"})
+    assert calls[1:] == [("builder", "prune", "-af", "--keep-storage", "20GB"),
+                         ("image", "prune", "-af", "--filter", "until=72h")]
 
 
 def test_completed_job_clears_previous_workspace_but_keeps_current_and_home(tmp_path, monkeypatch):
