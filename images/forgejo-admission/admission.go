@@ -10,6 +10,7 @@ import (
 	"io"
 	"math"
 	"net/url"
+	"strconv"
 	"strings"
 
 	log "github.com/sirupsen/logrus"
@@ -32,8 +33,9 @@ type admissionDocument struct {
 }
 
 type admissionPolicy struct {
-	owners  map[uint64]bool
-	sources map[uint64]bool
+	owners   map[uint64]bool
+	sources  map[uint64]bool
+	instance string
 }
 
 func admissionInstance(value string) (string, error) {
@@ -117,7 +119,7 @@ func loadAdmissionPolicy(raw, configuredInstance string) (*admissionPolicy, erro
 	if err != nil {
 		return nil, err
 	}
-	return &admissionPolicy{owners: owners, sources: sources}, nil
+	return &admissionPolicy{owners: owners, sources: sources, instance: instance}, nil
 }
 
 func admissionField(fields map[string]*structpb.Value, path ...string) *structpb.Value {
@@ -167,6 +169,12 @@ type admissionRepository struct {
 	name, login string
 }
 
+func (repo admissionRepository) valid() bool {
+	parts := strings.Split(repo.name, "/")
+	return repo.id != 0 && repo.owner != 0 && repo.login != "" && len(parts) == 2 &&
+		parts[1] != "" && strings.EqualFold(parts[0], repo.login)
+}
+
 func admissionRepo(value *structpb.Value) (admissionRepository, bool) {
 	if value == nil {
 		return admissionRepository{}, false
@@ -178,9 +186,36 @@ func admissionRepo(value *structpb.Value) (admissionRepository, bool) {
 	fields := object.StructValue.Fields
 	repo := admissionRepository{id: admissionID(fields["id"]), owner: admissionID(admissionField(fields, "owner", "id")),
 		name: admissionText(fields["full_name"], 256), login: admissionText(admissionField(fields, "owner", "login"), 100)}
-	parts := strings.Split(repo.name, "/")
-	return repo, repo.id != 0 && repo.owner != 0 && repo.login != "" && len(parts) == 2 &&
-		parts[1] != "" && strings.EqualFold(parts[0], repo.login)
+	return repo, repo.valid()
+}
+
+func admissionContextID(value *structpb.Value) uint64 {
+	text := admissionText(value, 16)
+	id, err := strconv.ParseUint(text, 10, 64)
+	if err != nil || id == 0 || id > admissionIDMaximum || strconv.FormatUint(id, 10) != text {
+		return 0
+	}
+	return id
+}
+
+func (policy *admissionPolicy) scheduledRepo(fields map[string]*structpb.Value) (admissionRepository, bool) {
+	// Forgejo schedules carry only {"action":"schedule"} in the webhook payload.
+	// These IDs and names are generated separately by the authenticated server,
+	// never read from workflow variables, secrets or the actor's identity.
+	event := admissionText(fields["event_name"], 100)
+	if (event != "schedule" && event != "workflow_call") ||
+		admissionText(admissionField(fields, "event", "action"), 100) != "schedule" ||
+		admissionField(fields, "event", "repository") != nil {
+		return admissionRepository{}, false
+	}
+	instance, err := admissionInstance(admissionText(fields["server_url"], 512))
+	if err != nil || instance != policy.instance {
+		return admissionRepository{}, false
+	}
+	repo := admissionRepository{id: admissionContextID(fields["repository_id"]),
+		owner: admissionContextID(fields["repository_owner_id"]),
+		name:  admissionText(fields["repository"], 256), login: admissionText(fields["repository_owner"], 100)}
+	return repo, repo.valid()
 }
 
 func admissionPRLinked(fields map[string]*structpb.Value) (bool, error) {
@@ -217,6 +252,9 @@ func (policy *admissionPolicy) allows(task *runnerv1.Task) error {
 	repository := admissionText(fields["repository"], 256)
 	owner := admissionText(fields["repository_owner"], 100)
 	base, valid := admissionRepo(admissionField(fields, "event", "repository"))
+	if !valid {
+		base, valid = policy.scheduledRepo(fields)
+	}
 	if !valid || event == "" || !strings.EqualFold(repository, base.name) || !strings.EqualFold(owner, base.login) {
 		return errors.New("admission repository identity is missing or inconsistent")
 	}
@@ -294,6 +332,14 @@ func admissionStartupProof(policy *admissionPolicy, raw string) error {
 	if err := runner.admit(task("workflow_dispatch", nil)); err != nil {
 		return errors.New("admission startup proof refused its allowed owner")
 	}
+	scheduled := task("schedule", nil)
+	scheduled.Context.Fields["event"], _ = structpb.NewValue(map[string]any{"action": "schedule"})
+	scheduled.Context.Fields["repository_id"] = structpb.NewStringValue("1")
+	scheduled.Context.Fields["repository_owner_id"] = structpb.NewStringValue(strconv.FormatUint(owner, 10))
+	scheduled.Context.Fields["server_url"] = structpb.NewStringValue(policy.instance)
+	if err := runner.admit(scheduled); err != nil {
+		return errors.New("admission startup proof refused its allowed scheduled task")
+	}
 	pr := map[string]any{"base": map[string]any{"repo": base}, "head": map[string]any{"repo": head}}
 	if runner.admit(task("pull_request", pr)) == nil {
 		return errors.New("admission startup proof accepted an outside fork")
@@ -303,7 +349,7 @@ func admissionStartupProof(policy *admissionPolicy, raw string) error {
 		return errors.New("admission startup proof accepted a missing fork identity")
 	}
 	log.WithFields(log.Fields{"policy_sha256": fmt.Sprintf("%x", sha256.Sum256([]byte(raw))),
-		"own_task": "accepted", "outside_fork": "refused", "missing_head": "refused",
+		"own_task": "accepted", "scheduled_task": "accepted", "outside_fork": "refused", "missing_head": "refused",
 		"allowed_owner_ids": policy.owners, "trusted_source_owner_ids": policy.sources}).Info("Runner admission startup proof")
 	return nil
 }

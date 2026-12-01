@@ -8,7 +8,7 @@ import stat
 from .. import naming
 
 ENVIRONMENT = "NOMERCY_FORGEJO_ADMISSION_POLICY"
-DIGEST = "76ed71522d4fd6c16287c71db0fa5a5020832c7bf339bc70fc8bd3ebcf23b9c4"
+DIGEST = "a3b38dca2f7987e9f02add690e822a9def7a0cfe3a3b8d6ae8d110e6dd9a215f"
 ARTIFACT = "/var/lib/runner-platform/forgejo-admission/forgejo-runner-darwin-amd64"
 
 INSTALL = r'''

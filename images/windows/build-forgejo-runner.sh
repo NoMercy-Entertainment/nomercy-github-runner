@@ -44,14 +44,16 @@ cp "$EVENTS/event.go" "$EVENTS/event_test.go" internal/pkg/report/
 gofmt -w internal/pkg/report/event.go internal/pkg/report/event_test.go internal/pkg/report/reporter.go
 VERSION="$TAG"
 ADMISSION_VERSION=0
+ADMISSION_REVISION=0
 BUILD_FLAGS=()
 if [ "$MODE" = guarded ]; then
   git apply --check "$ADMISSION/runner.patch"
   git apply "$ADMISSION/runner.patch"
   cp "$ADMISSION/admission.go" "$ADMISSION/admission_test.go" internal/app/run/
   gofmt -w internal/app/run/runner.go internal/app/run/admission.go internal/app/run/admission_test.go
-  VERSION="${TAG}-nomercy-admission.1"
+  VERSION="${TAG}-nomercy-admission.2"
   ADMISSION_VERSION=1
+  ADMISSION_REVISION=2
   BUILD_FLAGS=(-buildvcs=false)
 fi
 python3 "$SECURITY/apply.py" "$SOURCE"
@@ -94,6 +96,7 @@ sha256sum forgejo-runner-"${VERSION}"-* > SHA256SUMS
   echo 'job_events=1'
   echo 'security_overlay=1'
   echo "admission_version=${ADMISSION_VERSION}"
+  echo "admission_revision=${ADMISSION_REVISION}"
   echo "build_mode=${MODE}"
   if [ "$MODE" = guarded ]; then echo 'buildvcs=false'; else echo 'buildvcs=auto'; fi
   echo "version=${VERSION}"

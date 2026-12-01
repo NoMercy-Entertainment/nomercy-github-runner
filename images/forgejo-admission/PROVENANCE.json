@@ -5,15 +5,21 @@
   "admission_version": 1,
   "job_events": 1,
   "buildvcs": false,
-  "version": "v13.1.0-nomercy-admission.1",
+  "version": "v13.1.0-nomercy-admission.2",
   "artifacts": {
-    "darwin-amd64": "76ed71522d4fd6c16287c71db0fa5a5020832c7bf339bc70fc8bd3ebcf23b9c4",
-    "linux-arm64": "b86705e28673591706790ac548fe1e78e19ce84c880f7375fb470f59cc3d9a31",
-    "linux-amd64": "ffcba8ec6aa88f5e94aa22ba9b15528c7e540464d4eb8982b7735c65cb18bf51",
-    "windows-arm64": "858b760880af539347e86ecb222eb5f49ac156df9950b4dbe5d1971845168163",
-    "darwin-arm64": "dd76be1469b4bec55c6525ae5570d75880468b8de01cfa94299593c2e6afbb3b",
-    "windows-amd64": "b335d5590eb61e59accb78c19ef8790f7c8ffe708242e6f1ed519e33797cb5f7"
+    "darwin-amd64": "a3b38dca2f7987e9f02add690e822a9def7a0cfe3a3b8d6ae8d110e6dd9a215f",
+    "linux-amd64": "0b3f4aca5e684ca8f342df4e733dc42423327ed6725ccdcaf49a9bc4b384f1d9",
+    "windows-amd64": "e238da569fd0ed662763569ce41c6872fe1e709c550c131b9e3c090f5f8c3077"
   },
   "security_corrections": true,
-  "startup_proof": true
+  "startup_proof": true,
+  "scheduled_context_regression": true,
+  "previous_build": "PROVENANCE.admission-1.json",
+  "built_at": "2026-11-17T13:04:53.564041+00:00",
+  "admission_tests_passed": 95,
+  "source_sha256": {
+    "admission.go": "018010e5e3514740ffdd8d344bcfba43dff071ebf990981c2fc22cae284f9983",
+    "admission_test.go": "d14b0dc8c0e47a8343f3c769b9842bdb86f18d00a200ace279211c98ae5cbb2b"
+  },
+  "admission_revision": 2
 }

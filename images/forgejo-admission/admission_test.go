@@ -187,6 +187,77 @@ func TestAdmissionMalformedTaskAndIdentityNeverGrantTrust(t *testing.T) {
 	}
 }
 
+func TestAdmissionScheduledTaskWithoutWebhookRepository(t *testing.T) {
+	policy, err := loadAdmissionPolicy(testAdmissionPolicy, testAdmissionInstance)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newTask := func() *runnerv1.Task {
+		fields, err := structpb.NewStruct(map[string]any{
+			"event_name": "schedule", "repository": "allowed/project", "repository_owner": "allowed",
+			"repository_id": "11", "repository_owner_id": "1001", "server_url": testAdmissionInstance + "/",
+			"event": map[string]any{"action": "schedule"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &runnerv1.Task{Id: 42, Context: fields}
+	}
+	set := func(key string, value any) func(*runnerv1.Task) {
+		return func(task *runnerv1.Task) {
+			field, err := structpb.NewValue(value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			task.Context.Fields[key] = field
+		}
+	}
+	cases := []struct {
+		name    string
+		change  func(*runnerv1.Task)
+		allowed bool
+	}{
+		{"server_generated_schedule", func(*runnerv1.Task) {}, true},
+		{"reusable_scheduled_workflow", set("event_name", "workflow_call"), true},
+		{"missing_repository_id", set("repository_id", nil), false},
+		{"missing_owner_id", set("repository_owner_id", nil), false},
+		{"numeric_owner_id", set("repository_owner_id", float64(1001)), false},
+		{"zero_id", set("repository_id", "0"), false},
+		{"inexact_id", set("repository_id", "9007199254740992"), false},
+		{"noncanonical_id", set("repository_owner_id", "01001"), false},
+		{"signed_id", set("repository_owner_id", "+1001"), false},
+		{"wrong_owner_id", set("repository_owner_id", "3001"), false},
+		{"trusted_source_is_not_destination", set("repository_owner_id", "2001"), false},
+		{"missing_owner", set("repository_owner", nil), false},
+		{"inconsistent_name", set("repository", "outside/project"), false},
+		{"wrong_instance", set("server_url", "https://outside.example"), false},
+		{"http_instance", set("server_url", "http://forgejo.example.test"), false},
+		{"missing_instance", set("server_url", nil), false},
+		{"other_event", set("event_name", "workflow_dispatch"), false},
+		{"missing_event_payload", set("event", nil), false},
+		{"wrong_schedule_action", set("event", map[string]any{"action": "created"}), false},
+		{"malformed_repository_is_not_missing", set("event", map[string]any{"action": "schedule", "repository": nil}), false},
+		{"conflicting_repository", set("event", map[string]any{"action": "schedule", "repository": testAdmissionRepo(14, 3001, "outside")}), false},
+		{"pr_flag_requires_origin", set("event", map[string]any{"action": "schedule", "is_pull": true}), false},
+		{"untrusted_pr", set("event", map[string]any{"action": "schedule", "pull_request": testAdmissionPR(
+			testAdmissionRepo(11, 1001, "allowed"), testAdmissionRepo(14, 3001, "outside"))}), false},
+		{"task_vars_do_not_supply_identity", func(task *runnerv1.Task) {
+			delete(task.Context.Fields, "repository_owner_id")
+			task.Vars = map[string]string{"repository_owner_id": "1001"}
+			task.Secrets = map[string]string{"repository_owner_id": "1001"}
+		}, false},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			task := newTask()
+			test.change(task)
+			if allowed := policy.allows(task) == nil; allowed != test.allowed {
+				t.Fatalf("allowed=%v, want %v", allowed, test.allowed)
+			}
+		})
+	}
+}
+
 func TestAdmissionPRCommentMarkersRequireCompleteOrigin(t *testing.T) {
 	policy, err := loadAdmissionPolicy(testAdmissionPolicy, testAdmissionInstance)
 	if err != nil {

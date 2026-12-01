@@ -62,12 +62,12 @@
     # rebuilt from the base alone has no /runner/register - which is what a
     # rebuild discovered the hard way (2026-09-20).
     Forgejo = @{
-        # Built on this host (2026-10-23): forgejo-runner/Dockerfile plus the
+        # Updated on this host (2026-11-17): forgejo-runner/Dockerfile plus the
         # guarded binary from images/windows/build-forgejo-runner.sh v13.1.0
         # guarded, verified against images/forgejo-admission/PROVENANCE.json.
         # No registry publishes it; Initialize-RunnerPlatform.ps1 saves it
         # from Docker Desktop for the worker.
-        BaseImage = 'nomercy/forgejo-runner:13.1.0-nomercy-admission.1'
+        BaseImage = 'nomercy/forgejo-runner:13.1.0-nomercy-admission.2'
         # What Forgejo Linux jobs run in (FORGEJO_RUNNER_LABELS names them as
         # 172.17.0.1:5000/<image>): saved from this host and pushed into each
         # worker's job-image registry (guest\job-image-registry.sh). Both
@@ -209,12 +209,12 @@
         NssmSha256    = 'f689ee9af94b00e9e3f0bb072b34caaf207f32dcb4f5782fc9ca351df9a06c97'
         Template      = 'forgejo-runner-v13.1.0-windows'
         # The guarded build with native job events and owner admission
-        # (PROVENANCE job_events=1, admission_version=1), the same one the
+        # (PROVENANCE job_events=1, admission_version=1, admission_revision=2), the same one the
         # Linux and macOS Forgejo runners run. The plain v13.1.0 build emitted
         # no job events, so a busy Windows Forgejo card could not name its
         # job (2026-10-27).
-        RunnerBinary  = 'D:\HyperV\runner-platform\artefacts\forgejo-runner-v13.1.0-admission\forgejo-runner-v13.1.0-nomercy-admission.1-windows-amd64.exe'
-        RunnerSha256  = '2550f5cf69307916422cc96ba9c73edff7867a8b13bfe5ddbed15b88e54c3b82'
+        RunnerBinary  = 'D:\HyperV\runner-platform\artefacts\forgejo-runner-v13.1.0-admission2\forgejo-runner-v13.1.0-nomercy-admission.2-windows-amd64.exe'
+        RunnerSha256  = 'e238da569fd0ed662763569ce41c6872fe1e709c550c131b9e3c090f5f8c3077'
         MaxRunners    = 2
         RunnerMemGB   = 8
         # What the Windows Forgejo runners register with: the labels the

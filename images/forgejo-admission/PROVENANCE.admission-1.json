@@ -1,0 +1,19 @@
+{
+  "source_commit": "6095cb17bfdbded5aa4ea84c18a4b69fd9574cca",
+  "go": "1.26.7",
+  "toolchain_image": "sha256:e30143be198ab04cf7ba25fba83ab3a692ca584c994aad0bf131fa0eb32dd8c1",
+  "admission_version": 1,
+  "job_events": 1,
+  "buildvcs": false,
+  "version": "v13.1.0-nomercy-admission.1",
+  "artifacts": {
+    "darwin-amd64": "76ed71522d4fd6c16287c71db0fa5a5020832c7bf339bc70fc8bd3ebcf23b9c4",
+    "linux-arm64": "b86705e28673591706790ac548fe1e78e19ce84c880f7375fb470f59cc3d9a31",
+    "linux-amd64": "ffcba8ec6aa88f5e94aa22ba9b15528c7e540464d4eb8982b7735c65cb18bf51",
+    "windows-arm64": "858b760880af539347e86ecb222eb5f49ac156df9950b4dbe5d1971845168163",
+    "darwin-arm64": "dd76be1469b4bec55c6525ae5570d75880468b8de01cfa94299593c2e6afbb3b",
+    "windows-amd64": "b335d5590eb61e59accb78c19ef8790f7c8ffe708242e6f1ed519e33797cb5f7"
+  },
+  "security_corrections": true,
+  "startup_proof": true
+}
