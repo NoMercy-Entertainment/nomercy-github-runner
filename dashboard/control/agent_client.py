@@ -286,13 +286,27 @@ class AgentClient:
         sleep = sleep or time.sleep
         clock = clock or time.monotonic
         key = idempotency_key or str(uuid.uuid4())
-        answer = self.call(host_id, verb, body, idempotency_key=key,
-                           operation_id=operation_id)
+        give_up = clock() + deadline
+        while True:
+            try:
+                answer = self.call(host_id, verb, body, idempotency_key=key,
+                                   operation_id=operation_id)
+                break
+            except TimeoutError:
+                # The request was sent and its reply did not come in time:
+                # the agent may be doing the work. The same key gets the same
+                # operation back and never starts it twice, so asking again
+                # is safe. A saturated data disk made the agent take longer
+                # than the socket allows to accept a create, and the timeout
+                # failed a recreate that would have succeeded (2026-11-30).
+                # Unreachable - nothing was received - still fails at once.
+                if clock() >= give_up:
+                    raise
+                sleep(min(poll, max(0, give_up - clock())))
         if not (isinstance(answer, dict) and answer.get("accepted")):
             return answer
         handle = answer["handle"]
         native_wait = answer.get("completion_wait_supported") is True
-        give_up = clock() + deadline
         while True:
             state, outcome = answer.get("state"), answer
             if operations is not None and operation_id:

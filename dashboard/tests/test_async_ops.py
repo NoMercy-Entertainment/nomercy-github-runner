@@ -397,6 +397,71 @@ class TestWaitingForAnOutcome:
         assert result["handle"] == f"rnr-{runner_id}"
         assert asked["n"] > 2, "it kept asking"
 
+    def test_a_submission_that_reached_the_agent_but_was_not_answered(self, pki, db):
+        """The same lost reply, one request earlier. On 2026-11-30, with the
+        worker's data disk saturated, the agent took longer than the socket's
+        ten seconds to accept a recreate's `exec_unit.create`; the timeout
+        failed the provision, its compensation removed the unit, and
+        forgejo-linux-x64-3 went offline. Asking again with the same
+        Idempotency-Key gets the same operation, and the work runs once."""
+        runtime = FakeRuntime()
+        runtime.delay = 0.2
+        server, _ = an_agent(pki, db, runtime=runtime)
+        runner_id = SpecStore(db).create(provider="github", platform="linux",
+                                         host_id="linux-1")
+        client = controller(pki, db)
+        asked = {"n": 0}
+        real = client.call
+
+        def first_reply_lost(*args, **kw):
+            asked["n"] += 1
+            answer = real(*args, **kw)          # the agent did get it
+            if asked["n"] == 1:
+                raise TimeoutError("The read operation timed out")
+            return answer
+
+        client.call = first_reply_lost
+        try:
+            result = client.call_and_wait(
+                "linux-1", "exec_unit.create",
+                {"runner_id": runner_id, "spec": {"image": "node:20"}},
+                poll=0.05, deadline=10)
+        finally:
+            server.stop()
+        assert result["handle"] == f"rnr-{runner_id}"
+        assert [c[0] for c in runtime.calls].count("create") == 1, "the work ran once"
+
+    def test_a_submission_never_answered_is_bounded_by_the_deadline(self, pki, db):
+        client = controller(pki, db)
+        asked = {"n": 0}
+
+        def silent(*args, **kw):
+            asked["n"] += 1
+            raise TimeoutError("The read operation timed out")
+
+        client.call = silent
+        started = time.monotonic()
+        with pytest.raises(TimeoutError):
+            client.call_and_wait("linux-1", "exec_unit.create", {"runner_id": "r"},
+                                 poll=0.01, deadline=0.2)
+        assert asked["n"] > 1, "it asked again"
+        assert time.monotonic() - started < 5
+
+    def test_an_unreachable_agent_still_fails_at_once(self, pki, db):
+        """Nothing was received, and a dead worker must not look slow."""
+        client = controller(pki, db)
+        asked = {"n": 0}
+
+        def unreachable(*args, **kw):
+            asked["n"] += 1
+            raise ac.AgentUnreachable("connection refused")
+
+        client.call = unreachable
+        with pytest.raises(ac.AgentUnreachable):
+            client.call_and_wait("linux-1", "exec_unit.create", {"runner_id": "r"},
+                                 poll=0.01, deadline=10)
+        assert asked["n"] == 1
+
     def test_work_that_never_finishes_is_given_up_on(self, pki, db):
         """Bounded by the deadline, not by any one request."""
         runtime = FakeRuntime()

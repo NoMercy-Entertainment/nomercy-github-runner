@@ -23,8 +23,17 @@ class ForgeUnreachable(RuntimeError):
 
 
 class LiveForges:
-    def __init__(self, env: Optional[Mapping[str, str]] = None):
+    #: How long a drain keeps reading GitHub for the runner's membership of
+    #: the closed group after moving it there. GitHub lists a moved runner a
+    #: little later; one read straight after the move failed two recreates
+    #: whose runners were in the group a minute later (2026-11-30).
+    DRAIN_CONFIRM_SECONDS = 20
+    DRAIN_CONFIRM_STEP = 2
+
+    def __init__(self, env: Optional[Mapping[str, str]] = None, sleep=None):
+        import time
         self.env = dict(env or {})
+        self.sleep = sleep or time.sleep
 
     def records(self, provider) -> Optional[list]:
         try:
@@ -63,11 +72,20 @@ class LiveForges:
                     "selected visibility and zero repositories; removing "
                     "custom labels does not prevent self-hosted jobs")
         provider.drain_at_forge(self.env, spec)
-        if client is not None and not client.drain_group_closed(
-                group, spec.get("registration_id")):
+        if client is not None and not self._member(client, group, spec.get("registration_id")):
             raise ForgeUnreachable(
                 "GitHub did not confirm runner membership in the closed "
                 "drain group; destructive actions remain blocked")
+
+    def _member(self, client, group, registration_id) -> bool:
+        waited = 0
+        while True:
+            if client.drain_group_closed(group, registration_id):
+                return True
+            if waited >= self.DRAIN_CONFIRM_SECONDS:
+                return False
+            self.sleep(self.DRAIN_CONFIRM_STEP)
+            waited += self.DRAIN_CONFIRM_STEP
 
     def cancel_drain(self, provider, spec) -> None:
         """Let the forge give this runner jobs again."""
