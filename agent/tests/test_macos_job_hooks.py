@@ -365,11 +365,28 @@ def test_the_runners_own_newest_node_reads_the_event(guest, tmp_path):
     assert out.startswith("Origin: push from "), out
 
 
+def _system_path_without_node(tmp_path):
+    """/usr/bin and /bin as the hooks see them, minus any node in them. A
+    Linux machine with node installed (a CI runner) would otherwise give the
+    hook the very node this test says is absent."""
+    dirs = ["/usr/bin", "/bin"]
+    if not any(os.path.exists(os.path.join(d, n)) for d in dirs for n in ("node", "nodejs")):
+        return ":".join(dirs)
+    clean = tmp_path / "system-bin-without-node"
+    clean.mkdir()
+    for d in dirs:
+        for name in os.listdir(d):
+            if name in ("node", "nodejs") or (clean / name).exists():
+                continue
+            os.symlink(os.path.join(d, name), clean / name)
+    return str(clean)
+
+
 def test_no_node_anywhere_lets_the_job_run_and_says_so(guest, tmp_path):
     hooks = _hooks_in_a_runner(tmp_path)
     env = guest.env()
     env.pop("RUNNER_HOOK_NODE", None)
-    env["PATH"] = _msys(guest.bin) + ":/usr/bin:/bin"
+    env["PATH"] = _msys(guest.bin) + ":" + _system_path_without_node(tmp_path)
     code, out = _run(hooks / "job-started.sh", env)
     assert code == 0, out
     assert "::warning title=Runner guard::" in out and "origin not checked" in out

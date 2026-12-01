@@ -271,8 +271,11 @@ class TestIsolation:
         svc = host.services[naming.unit_name(RID)]
         assert svc["program"] == TOOLS["python"]
         launcher = os.path.join(REPO, "agent", "launch_jobhost.py")
-        assert svc["args"][:5] == ["-I", "-B", launcher, "--root",
-                                   runtime.paths(RID)["root"]]
+        # Compared as Windows compares paths: a checkout opened as d:\ and
+        # resolved as D:\ is the same file.
+        assert svc["args"][:2] == ["-I", "-B"]
+        assert os.path.normcase(svc["args"][2]) == os.path.normcase(launcher)
+        assert svc["args"][3:5] == ["--root", runtime.paths(RID)["root"]]
         assert svc["args"][5] == "--limits-json"
         assert json.loads(svc["args"][6]) == {
             "memory_bytes": 32 * 1024**3, "cpus": 16.0, "cpuset": "0-15"}

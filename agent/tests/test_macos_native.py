@@ -153,8 +153,13 @@ def test_literal_installer_pins_parents_and_refuses_symlink_target(tmp_path, mon
     def opened(path, *args, **kwargs):
         return open_original(root if path == "/" else path, *args, **kwargs)
     def info(fd):
+        # Every field of the real answer, owned by root: Python's own open()
+        # reads st_size and st_blksize too on Linux (it failed there on any
+        # field left out).
         result = fstat_original(fd)
-        return SimpleNamespace(st_uid=0, **{key: getattr(result, key) for key in ("st_mode", "st_nlink")})
+        fields = {key: getattr(result, key) for key in dir(result) if key.startswith("st_")}
+        fields["st_uid"] = 0
+        return SimpleNamespace(**fields)
     monkeypatch.setattr(os, "open", opened)
     monkeypatch.setattr(os, "fstat", info)
     monkeypatch.setattr(os, "fchown", lambda fd, uid, gid: None)
