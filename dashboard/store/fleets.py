@@ -222,8 +222,10 @@ class FleetStore:
                 values[key] = value.strip() or None if value else None
             elif key == "cache_policy":
                 if value is not None:
-                    if not isinstance(value, dict) or set(value) - {"max_bytes", "scopes", "on_clear", "enabled"}:
-                        raise limits.InvalidSetting("cache_policy accepts max_bytes, scopes, on_clear and enabled")
+                    if not isinstance(value, dict) or set(value) - {"max_bytes", "scopes", "on_clear", "enabled", "after_job"}:
+                        raise limits.InvalidSetting("cache_policy accepts max_bytes, scopes, on_clear, enabled and after_job")
+                    if "after_job" in value and not isinstance(value["after_job"], bool):
+                        raise limits.InvalidSetting("cache after_job must be true or false")
                     maximum = value.get("max_bytes")
                     if maximum is not None and (isinstance(maximum, bool) or not isinstance(maximum, int) or maximum <= 0):
                         raise limits.InvalidSetting("cache max_bytes must be positive bytes")

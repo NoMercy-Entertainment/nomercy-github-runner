@@ -36,6 +36,7 @@ both planning the same missing runner.
 The work itself is done by an executor passed in (T-0305 provides the real one,
 the tests a fake). This module decides; the executor acts.
 """
+import json
 import uuid
 import os
 import threading
@@ -559,8 +560,93 @@ class Reconciler:
                 return False
         return True
 
+    def _queue_after_job(self, spec, report):
+        """A Windows or macOS runner goes back to its begin state after every
+        job, by the existing drain/clear/resume flow: these runners have no
+        unit that resets itself, and what jobs left stayed until the disk was
+        short (four old workspaces and a full temp on one, dozens of job
+        directories on another, 2026-12-05). Asked for by the fleet's cache
+        policy (`after_job`), once per job: when the runner is seen idle
+        after it was seen busy, or after a finished job the workers reported,
+        and once after this controller started. Returns True when it asked."""
+        if not spec or spec.get('platform') not in ('windows', 'macos'):
+            return False
+        policy = spec.get('cache_policy') or {}
+        if policy.get('enabled') is not True or policy.get('after_job') is not True:
+            return False
+        rid = spec['runner_id']
+        owed = self.__dict__.setdefault('_after_job_owed', {})
+        done = self.__dict__.setdefault('_after_job_done', {})
+        if spec.get('actual_state') == 'busy':
+            owed[rid] = 'busy'
+            return False
+        if (spec.get('actual_state') in ('draining', 'drained') and spec.get('desired_state') == 'running'
+                and not spec.get('current_operation')):
+            # A clear that failed while draining - its worker went degraded
+            # under it, 2026-12-05 - closes and leaves the runner out of
+            # service with nothing to bring it back. The reset is owed again
+            # once it serves.
+            failed = self._failed_automatic_clear(rid)
+            if failed:
+                self.service.cancel_drain(rid, requested_by='after-job',
+                                          idempotency_key='after-job-resume:%s' % failed)
+                owed[rid] = 'retry'
+                done.setdefault(rid, None)
+                report.did('after_job_resume', rid)
+                return True
+            return False
+        if (spec.get('actual_state') != 'idle' or spec.get('desired_state') != 'running'
+                or spec.get('current_operation')):
+            return False
+        finished = self._last_finished_job(rid)
+        if rid not in done:
+            reason = 'start'                    # nothing is known of before
+        elif owed.get(rid):
+            reason = owed[rid]
+        elif finished is not None and finished != done[rid]:
+            reason = 'job'
+        else:
+            return False
+        key = 'after-job:%s:%s' % (rid, finished if reason == 'job' else _now().strftime('%Y%m%dT%H%M%SZ'))
+        self.service.clear_cache(rid, requested_by='after-job', idempotency_key=key)
+        done[rid] = finished
+        owed.pop(rid, None)
+        report.did('after_job_clear', rid)
+        return True
+
+    def _failed_automatic_clear(self, runner_id):
+        """The id of this runner's latest operation when that is a failed
+        cache clear the controller itself asked for, else None."""
+        try:
+            with schema.connect(self.service.specs.path) as connection:
+                row = connection.execute(
+                    "SELECT operation_id,verb,requested_by,state FROM operations WHERE runner_id=? "
+                    "ORDER BY requested_at DESC, rowid DESC LIMIT 1", (runner_id,)).fetchone()
+            if row and row[1] == 'clear_cache' and row[2] in ('after-job', 'cache-budget') and row[3] == 'failed':
+                return row[0]
+        except Exception:
+            pass
+        return None
+
+    def _last_finished_job(self, runner_id):
+        """The sequence of the last finished job a worker reported for this
+        runner, or None: not every runner reports them."""
+        try:
+            with schema.connect(self.service.specs.path) as connection:
+                rows = connection.execute(
+                    "SELECT sequence,payload FROM job_events WHERE runner_id=? "
+                    "ORDER BY sequence DESC LIMIT 8", (runner_id,)).fetchall()
+            for row in rows:
+                if json.loads(row[1]).get('state') == 'finished':
+                    return row[0]
+        except Exception:
+            pass
+        return None
+
     def _queue_cache_budget(self, spec, report):
         """Native cache GC uses the existing fresh-idle drain/clear/resume flow."""
+        if self._queue_after_job(spec, report):
+            return
         if (spec.get('platform') not in ('windows', 'macos')
                 or spec.get('actual_state') != 'idle'
                 or spec.get('desired_state') != 'running' or spec.get('current_operation')):
