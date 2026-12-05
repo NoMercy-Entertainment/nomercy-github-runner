@@ -867,7 +867,17 @@ class MacApplianceRuntime:
 
     def clear_cache(self, runner_id, policy):
         if self._storage_limit:
-            self._owned_storage(runner_id)
+            # A guest booted for this clear may not have mounted the runner's
+            # volume yet: the after-job clear of a drained GitHub guest was
+            # refused "not mounted at its owned root" seconds after its boot
+            # (2026-12-05). `ensure` mounts the one recorded volume, exactly
+            # as a start after a boot does, and verifies it; a runner whose
+            # root is not there at all is never given a new volume here.
+            root = posixpath.dirname(self.paths(runner_id)["work"])
+            if self._fs.exists(root):
+                self._ensure_storage(runner_id)
+            else:
+                self._owned_storage(runner_id)
         where = self.scope_locations(runner_id)
         scopes = list((policy or {}).get("scopes") or DEFAULT_SCOPES)
         per_scope, errors, measured = {}, {}, True
@@ -885,6 +895,13 @@ class MacApplianceRuntime:
                 measured = False
                 continue
             per_scope[scope] = max(0, before - after)
+        if "workspace" in scopes:
+            # The job's HOME is under work and only a create made it: a
+            # cleared workspace gets it back before the runner serves again.
+            try:
+                self._fs.makedirs(posixpath.join(where["workspace"], ".home"))
+            except OSError as e:
+                errors["workspace"] = str(e)[:200]
         return {"per_scope": per_scope, "errors": errors,
                 "total_bytes": sum(per_scope.values()),
                 "measured": measured}

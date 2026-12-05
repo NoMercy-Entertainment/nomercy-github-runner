@@ -127,3 +127,17 @@ def test_conflicting_persistent_mount_is_preserved(fstab):
     storage.verify = lambda rid: {'APFSVolumeUUID': 'DD742E76-024E-41B3-BBF8-F4046C43A364'}
     with pytest.raises(RuntimeError, match='conflicts'):
         storage.ensure(RID)
+
+
+@pytest.mark.parametrize('root_exists', [True, False])
+def test_a_clear_mounts_the_recorded_volume_first_and_never_makes_one(root_exists):
+    from agent.runtimes.macos_appliance import MacApplianceRuntime
+    calls = []
+    fs = SimpleNamespace(exists=lambda p: root_exists, du=lambda p: 0,
+                         clear_dir=lambda p: calls.append(('clear', p)), makedirs=lambda p: None)
+    runtime = MacApplianceRuntime(fs=fs, storage_limit=LIMIT)
+    runtime._ensure_storage = lambda rid: calls.append(('ensure', rid))
+    runtime._owned_storage = lambda rid: calls.append(('verify', rid))
+    result = runtime.clear_cache(RID, {'scopes': ['temp']})
+    assert calls[0] == (('ensure' if root_exists else 'verify'), RID)
+    assert calls[1][0] == 'clear' and result['errors'] == {}

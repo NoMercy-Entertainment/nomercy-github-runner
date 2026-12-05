@@ -516,6 +516,17 @@ class TestClearCache:
         assert result["per_scope"]["toolcache"] == 5000
         assert guest.exists(p["work"] + "/repo")
 
+    def test_a_cleared_workspace_has_the_jobs_home_again(self, runtime, guest):
+        runtime.create(RID, SPEC)
+        p = runtime.paths(RID)
+        guest.put(p["work"] + "/repo/file", 900)
+        guest.put(p["work"] + "/.home/.gitconfig", 10)
+        result = runtime.clear_cache(RID, {"scopes": ["workspace", "temp"]})
+        assert result["errors"] == {}
+        assert not guest.exists(p["work"] + "/repo/file")
+        assert not guest.exists(p["work"] + "/.home/.gitconfig")
+        assert guest.exists(p["work"] + "/.home")
+
     def test_engine_scopes_are_errors_not_silence(self, runtime):
         runtime.create(RID, SPEC)
         result = runtime.clear_cache(RID, {"scopes": ["engine-images-unused"]})

@@ -1067,8 +1067,16 @@ class LinuxContainerRuntime:
 
     def _clear(self, name, scope, timeout):
         if scope in ENGINE_SCOPES:
-            return self._run(["exec", name, *ENGINE_SCOPES[scope]],
-                             timeout=timeout)
+            result = self._run(["exec", name, *ENGINE_SCOPES[scope]],
+                               timeout=timeout)
+            if result[0] and scope == "engine-build-cache":
+                # The layers of a base image a build pulled only become unused
+                # once the first pass removed what was built on them, and they
+                # are reported as 0B: one pass left 19.5 GB behind a cache
+                # that read empty (2026-12-05).
+                result = self._run(["exec", name, *ENGINE_SCOPES[scope]],
+                                   timeout=timeout)
+            return result
         return self._run(["exec", name, "find", SCOPE_PATHS[scope],
                           "-mindepth", "1", "-delete"], timeout=timeout)
 
