@@ -148,6 +148,15 @@ table read in full. Why is not known: no kernel or filesystem error on
 operations than on a normal day, and scripts of this session read and wrote
 the database from the dashboard container through the stores.
 
+What the damaged file shows: of its 12119 pages exactly one, page 2332, is
+all zeroes, with an empty freelist, so a page that held data; the rows of
+`rnr-linux-1` and `rnr-windows-1` could not be read, that of
+`macos-appliance-1` could. A page of zeroes inside a database is a write
+that never arrived - below SQLite, in the VM's virtual disk on the array
+that was saturated that day, or a WAL frame that did not reach the file. It
+is not what a bad statement or a killed process leaves. Which of the two it
+was cannot be told from the file.
+
 Repair, with the controller and dashboard stopped for four minutes (runners
 kept serving): the damaged file kept as
 `/data/maintenance/malformed-20261205/control.db`; a new database built from
