@@ -104,29 +104,19 @@ The macOS management agent handles older immutable guest templates as well;
 it refuses replacement if a native `Runner.Worker` is present or its process
 check fails. Ordinary existing registrations are preserved without replace.
 
-## Keeping useful Linux build cache
+## Linux units return to their begin state
 
-The ordinary startup/completion cleanup keeps build cache within
-`RUNNER_BUILD_CACHE_GC`, which already follows the runner's cache budget
-(40 GiB by default). It uses Docker's `--keep-storage` option instead of
-unconditionally emptying all unused build cache. Unused images are pruned
-only after `RUNNER_CLEANUP_RETENTION_DAYS`, seven days by default. Explicit
-operator cache-clear actions retain their existing semantics. See Docker's
-[builder prune](https://docs.docker.com/reference/cli/docker/builder/prune/)
-and [image prune](https://docs.docker.com/reference/cli/docker/image/prune/)
-options.
+From 2026-11-30 to 2026-12-05 the ordinary cleanup kept build cache within
+`RUNNER_BUILD_CACHE_GC` (`--keep-storage`) and unused images for
+`RUNNER_CLEANUP_RETENTION_DAYS`. The budget could not see the layers of
+pulled base images (reported as 0B), and with what jobs left in the tool
+cache and the home no two units held the same: 86-97 GiB each on 2026-12-05
+(docs/operations/incidents/2026-12-05-runner-disks-full-and-array-saturated.md).
 
-On November 30 the live cleanup scripts and future Linux fleet image defaults
-were updated together. The derived images retain the previous toolchains and
-patched GitHub Worker; only `cleanup.py` and a cache-policy label changed.
-Original images and protected code/configuration backups remain available.
-
-Validation and live deployment evidence are recorded in
-[the November 30 incident](incidents/2026-11-30-host-hang-and-runners.md).
-The changes improve bounded recovery; they do not prove a cause for the original
-host hang or eliminate the shared HDD array's capacity limit and observed
-physical-link CRC errors. No physical-host, VM or healthy-runner restart was
-used to test this deployment.
+Since then every cleanup removes everything unused from the nested engine and
+brings the tool cache and the home back to what the image carries, so every
+unit is the same before a job; see images/linux/unit/README.md. Explicit
+operator cache-clear actions retain their existing semantics.
 
 ## SDK restoration and fresh availability during heavy I/O
 

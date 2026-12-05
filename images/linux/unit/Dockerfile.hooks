@@ -1,0 +1,15 @@
+ARG BASE=nomercy/runner-unit-github:apt2-20261130
+FROM ${BASE}
+
+# Only the cleanup and what keeps a unit in its begin state between jobs, on
+# top of an image that already has everything else: what a live unit receives
+# in place, so a unit made from this image and a unit that was patched carry
+# the same files. Nothing here is one of the files the outside-code check
+# compares against the image (run, job-started.sh, job_started.py,
+# runner_guard.py).
+COPY runner/cleanup.py runner/idle_recover.py /runner/
+COPY runner/cleanup /runner/
+RUN chmod 0755 /runner/cleanup \
+    && chmod 0644 /runner/cleanup.py /runner/idle_recover.py \
+    && python3 -m py_compile /runner/cleanup.py /runner/idle_recover.py \
+    && bash -n /runner/cleanup

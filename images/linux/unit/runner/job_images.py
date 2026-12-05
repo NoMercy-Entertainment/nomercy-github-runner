@@ -24,8 +24,10 @@ from pathlib import Path
 
 PIN_LABEL = "nomercy.job_image"
 PIN_PREFIX = "nomercy-job-image-"
-#: A 20 GB image from the worker's registry, on a busy disk.
-PULL_TIMEOUT = 3600
+#: A 20 GB image from the worker's registry, on a busy disk. With nine jobs
+#: building and the disk shared by policy, one took over an hour (2026-12-05),
+#: and a pull cut off at the hour starts its unfinished layers again.
+PULL_TIMEOUT = 4 * 3600
 
 
 def wanted(runner_file):

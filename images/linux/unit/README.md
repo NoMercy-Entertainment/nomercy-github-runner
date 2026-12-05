@@ -52,11 +52,53 @@ The controller is told which image a cell's units use by
 `RUNNER_UNIT_IMAGE_<PROVIDER>_<PLATFORM>`, for example
 `RUNNER_UNIT_IMAGE_FORGEJO_LINUX=nomercy/runner-unit-forgejo:<version>`.
 
-The GitHub unit runs `/runner/cleanup` synchronously after each job and at
-startup. Routine cleanup keeps nested Docker build cache within
-`RUNNER_BUILD_CACHE_GC` (the configured cache budget) and prunes unused images
-older than `RUNNER_CLEANUP_RETENTION_DAYS` (seven days by default). It also removes
-previous job workspaces while retaining the active workspace and installed tools.
+Every unit is the same before a job, whatever ran on it before. `/runner/cleanup`
+(`cleanup.py`) brings a unit back to the state a new one has:
+
+- no earlier workspace, and with no job running none at all, nor the actions
+  and workspace map the runner kept for the last job;
+- the tool cache (`<work>/_tool`) as the image carries it in
+  `/opt/hostedtoolcache`: tools and versions a job downloaded go, a version
+  the unit lacks is copied back;
+- the runner's home with the image's Rust toolchain and nothing a job left:
+  package caches, logins, git identity, SDKs;
+- the nested engine with nothing unused: build cache (pruned twice, because
+  the layers of a pulled base image are reported as 0B and only become unused
+  after the first pass), images, volumes; in a GitHub unit with no job also
+  every container, which can only be a killed job's.
+
+Things are renamed aside first and deleted afterwards, so a job never meets a
+half-removed tree. The price is that a job downloads again what the image
+does not carry; what every job needs belongs in the image.
+
+It runs at the unit's start, in the GitHub completion hook (bounded at
+180 s; there the running job's own workspace stays), and from
+`idle_recover.py`, which one loop per unit calls once a minute. The loop is
+started by `/runner/cleanup` itself, at every start and every job end, in its
+own session:
+
+- a job running: only the disk is watched; under `RUNNER_DISK_CLEAN_BELOW_GB`
+  (15) free the build cache no build is using goes, at most every ten minutes;
+- GitHub, no job: processes an earlier job left running are ended (they carry
+  `RUNNER_TRACKING_ID` and have no live `Runner.Worker` ancestor - a
+  cancelled job whose Worker the listener killed never reaches the runner's
+  own sweep, nor its hook), and when a Worker wrote its log after the last
+  finished cleanup (`logs/.cleaned`) the whole cleanup runs, now with that
+  job's workspace too;
+- Forgejo, which has no completion hook: with no job container running the
+  engine is emptied of everything unused after each job (hourly at the
+  least; the job images are held by their own stopped container), and work
+  directories go once they are five minutes old.
+
+None of this may live in `run`, `job-started.sh`, `job_started.py` or
+`runner_guard.py`: the outside-code check compares those four with the unit's
+image, and a unit whose copy differs is reported as missing the check.
+`Dockerfile.hooks` puts `cleanup`, `cleanup.py` and `idle_recover.py` on top of
+an existing unit image, the same files a live unit receives in place.
+
+How the runners share the worker's data disk is not set in the unit:
+`infra/hyperv/guest/configure-runner-io-cost.sh` gives every unit the same
+weight on that disk and keeps their total under what the array delivers.
 
 It then puts back any image package a job removed (`restore_packages.py`).
 The image records its installed packages last in its build

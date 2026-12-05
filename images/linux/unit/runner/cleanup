@@ -2,7 +2,18 @@
 # The GitHub completion hook is synchronous, before the next job. The same
 # bounded cleanup runs at startup before either provider's listener exists.
 set -uo pipefail
-timeout --kill-after=5s 300s python3 /runner/cleanup.py || {
+# One loop per unit keeps it in its begin state between jobs
+# (idle_recover.py). It is started here and not in `run`, which the
+# outside-code check compares against the image: a file that may not change
+# in a live unit. Called at every unit start and at every job's end, so a
+# loop that died comes back. Its own session and no tracking id: the runner
+# ends everything a job started, and this is not the job's.
+env -u RUNNER_TRACKING_ID setsid -f flock -n /run/idle-recover.lock sh -c '
+  while sleep 60; do
+    timeout --kill-after=5s 900s python3 -I -B /runner/idle_recover.py \
+      >>"${RUNNER_LOG_DIR:-/runner/logs}/idle-recover.log" 2>&1 || true
+  done' </dev/null >/dev/null 2>&1 || true
+timeout --kill-after=5s 180s python3 /runner/cleanup.py || {
   echo 'runner cleanup incomplete; next safe opportunity will retry' >&2
 }
 # What a job removed from the image (free-disk-space's large-packages, a
