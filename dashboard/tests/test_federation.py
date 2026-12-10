@@ -472,6 +472,11 @@ def test_controller_native_expiry_worker_clears_credentials_without_a_provisione
     service = Federation(path)
     peer, _ = service.add_peer("Peer", "owner", {"max_runners": 1, "max_lease_minutes": 90,
         "profiles": ["github-linux-x64"], "organizations": ["Allowed-Org"]}, "owner")
+    # The credential expires one second from now, and submit() refuses an
+    # expiry that is not ahead of its own clock: begun late in a second, the
+    # clock ticked between the two lines and CI went red (2026-12-10). Begin
+    # at the top of a second.
+    time.sleep(1.02 - time.time() % 1)
     credential = {"registration_token": "A" * 32, "expires_at": service._now() + 1,
                   "runner_group": "Lent-Only"}
     row = service.submit(peer, "request-key-000001", {"profile": "github-linux-x64",
