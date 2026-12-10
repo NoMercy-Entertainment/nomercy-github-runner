@@ -101,6 +101,14 @@ class Guest:
         (self.gradle / "caches" / "build-cache-1").mkdir(parents=True)
         (self.gradle / "caches" / "build-cache-1" / "entry").write_text("cached")
         (self.gradle / "caches" / "modules-2").mkdir()
+        self.cache = self.gradle.parent
+        self.tmp = self.cache.parent / "tmp"
+        for name in ("pip/wheels", "npm/_cacache"):
+            (self.cache / name).mkdir(parents=True)
+            (self.cache / name / "entry").write_text(name)
+        (self.tmp / "build-1").mkdir(parents=True)
+        (self.tmp / "build-1" / "out.o").write_text("left by a job")
+        (self.tmp / "note.txt").write_text("left by a job")
         self.free([80])
 
     def free(self, gigabytes):
@@ -132,6 +140,8 @@ class Guest:
                     "GITHUB_WORKSPACE": posix(self.work / "app" / "app"),
                     "HOME": posix(self.work / ".home"),
                     "RUNNER_HOOK_USER_HOME": posix(self.home),
+                    "RUNNER_CACHE_DIR": posix(self.cache),
+                    "TMPDIR": posix(self.tmp) + "/",
                     "GRADLE_USER_HOME": posix(self.gradle)})
         if sys.platform == "win32":
             env["PATH"] = _msys(self.bin) + ":/usr/bin:/bin"
@@ -157,13 +167,26 @@ def test_every_hook_is_a_script_the_runner_accepts():
 
 class TestBeforeTheJob:
     @needs_node
-    def test_plenty_of_room_says_so_and_does_nothing(self, guest):
+    def test_plenty_of_room_says_so_and_frees_nothing_for_it(self, guest):
         result = guest.run("job-started.sh")
         assert result.returncode == 0, result.stdout + result.stderr
         assert "Disk free before the job: 80 GB" in result.stdout
         assert "::" not in result.stdout
         assert result.stdout.startswith("Origin: push from ")
-        assert (guest.work / "lib").exists() and (guest.derived / "Old-abc").exists()
+        assert "clearing" not in result.stdout and (guest.derived / "Old-abc").exists()
+
+    def test_what_a_killed_job_left_goes_before_the_next_one(self, guest):
+        """A job whose Worker was killed ran no completion hook: the next
+        job's first step finds what it left, and starts from the same state
+        all the same. The new job's own workspace and event are not touched."""
+        result = guest.run("job-started.sh")
+        assert result.returncode == 0, result.stdout + result.stderr
+        work = guest.work
+        assert sorted(p.name for p in work.iterdir() if p.name[0] not in "_.") == ["app"]
+        assert (work / "app/app/src/main.swift").exists()
+        assert (work / "_temp/_github_workflow/event.json").exists()
+        assert list((work / ".home").iterdir()) == []
+        assert list(guest.cache.iterdir()) == [] and list(guest.tmp.iterdir()) == []
 
     def test_the_volume_measured_is_the_one_holding_the_work_directory(self, guest):
         guest.run("job-started.sh")
@@ -184,13 +207,12 @@ class TestBeforeTheJob:
         assert not (work / "lib").exists() and not (work / "old").exists()
         assert (work / "app/app/src/main.swift").exists()
         for kept in ("_tool/node/node", "_actions/actions/checkout/action.yml",
-                     "_temp/_github_workflow/event.json", ".home/.gitconfig"):
+                     "_temp/_github_workflow/event.json", ".home"):
             assert (work / kept).exists(), kept
         assert not (guest.derived / "Old-abc").exists()
         assert (guest.derived / "Recent-def").exists()
         assert (guest.derived / "Live-ghi" / "Build" / "Intermediates.noindex" / "main.o").exists()
         assert not (guest.gradle / "caches" / "build-cache-1").exists()
-        assert (guest.gradle / "caches" / "modules-2").exists()
 
     def test_under_ten_after_cleaning_warns(self, guest):
         guest.free([9, 8])
@@ -237,6 +259,8 @@ class TestBeforeTheJob:
         result = guest.run("job-started.sh", GITHUB_WORKSPACE="")
         assert result.returncode == 0
         assert (guest.work / "lib").exists() and (guest.work / "old").exists()
+        assert (guest.work / ".home/.gitconfig").exists()
+        assert (guest.cache / "pip/wheels/entry").exists() and (guest.tmp / "note.txt").exists()
 
     def test_a_link_is_removed_not_followed(self, guest, tmp_path):
         outside = tmp_path / "outside"
@@ -286,7 +310,62 @@ class TestAfterTheJob:
         assert not (guest.derived / "Old-abc").exists()
         assert (guest.derived / "Recent-def").exists()
         assert (guest.derived / "Live-ghi" / "Build" / "Intermediates.noindex" / "main.o").exists()
-        assert (guest.work / "lib").exists() and (guest.work / "app").exists()
+
+    def test_nothing_of_the_job_is_left(self, guest):
+        """The runner is busy for as long as its hook runs, so this is where
+        it goes back to what a new runner has: until 2026-12-10 the
+        controller drained it after every job for that, minutes offline."""
+        result = guest.run("job-completed.sh")
+        assert result.returncode == 0, result.stdout + result.stderr
+        work = guest.work
+        # every workspace is gone; the job's own directory stays, empty: the
+        # hook runs in it
+        assert sorted(p.name for p in work.iterdir() if p.name[0] not in "_.") == ["app"]
+        assert list((work / "app" / "app").iterdir()) == []
+        # the job's HOME, its caches and its temp: emptied, never removed
+        assert list((work / ".home").iterdir()) == []
+        assert list(guest.cache.iterdir()) == [] and list(guest.tmp.iterdir()) == []
+        # what the runner keeps for itself
+        for kept in ("_tool/node/node", "_actions/actions/checkout/action.yml",
+                     "_temp/_runner_file_commands/set_env_1"):
+            assert (work / kept).exists(), kept
+
+    def test_a_cache_or_temp_that_is_not_the_runners_own_is_left_alone(self, guest, tmp_path):
+        """Only what stands beside the work directory, as the agent lays a
+        runner out: never the account's or the machine's."""
+        elsewhere = tmp_path / "private" / "var" / "folders"
+        elsewhere.mkdir(parents=True)
+        (elsewhere / "theirs").write_text("keep")
+        result = guest.run("job-completed.sh", TMPDIR=posix(elsewhere) + "/",
+                           RUNNER_CACHE_DIR=posix(elsewhere))
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert (elsewhere / "theirs").read_text() == "keep"
+        assert (guest.cache / "pip/wheels/entry").exists() and (guest.tmp / "note.txt").exists()
+
+    def test_a_link_left_by_the_job_is_removed_not_followed(self, guest, tmp_path):
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        (outside / "precious").write_text("keep")
+        links = [guest.cache / "linked", guest.work / "app" / "app" / "node_modules",
+                 guest.work / ".home" / "linked", guest.tmp / "linked"]
+        for link in links:
+            try:
+                link.symlink_to(outside, target_is_directory=True)
+            except OSError:
+                if sys.platform != "win32":
+                    raise
+                import _winapi
+                _winapi.CreateJunction(str(outside), str(link))
+        result = guest.run("job-completed.sh")
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert not any(os.path.lexists(link) for link in links)
+        assert (outside / "precious").read_text() == "keep"
+
+    def test_without_a_current_workspace_nothing_is_guessed(self, guest):
+        result = guest.run("job-completed.sh", GITHUB_WORKSPACE="")
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert (guest.work / "lib").exists() and (guest.work / ".home/.gitconfig").exists()
+        assert (guest.cache / "pip/wheels/entry").exists() and (guest.tmp / "note.txt").exists()
 
     def test_a_fault_never_fails_the_job(self, guest):
         result = guest.run("job-completed.sh", RUNNER_WORK_DIR="/nonexistent/work",

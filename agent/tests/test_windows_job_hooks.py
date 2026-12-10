@@ -307,6 +307,144 @@ class TestMain:
         assert "::warning" in capsys.readouterr().out
 
 
+# ---- back to the begin state, inside the job --------------------------------
+#
+# The runner is busy for as long as its hooks run, so what a job left goes
+# here and the runner never leaves service for it. Until 2026-12-10 the
+# controller drained a Windows runner after every job to clear it: offline
+# for minutes each time.
+
+def runner_with_caches(tmp_path):
+    """A runner after a job: its work tree, the caches the job filled, the
+    machine's tool cache it was seeded from, and its temp."""
+    work = runner_tree(tmp_path)
+    root = work.parent
+    # HOME and USERPROFILE are the work directory: a job leaves files and an
+    # AppData there, beside the workspaces.
+    (work / "AppData" / "Local").mkdir(parents=True)
+    (work / "AppData" / "Local" / "settings.json").write_text("job")
+    (work / "notes-from-a-job.txt").write_text("job")
+    for name in ("cache/toolcache/Python/3.12.7/x64/Scripts", "cache/toolcache/node/22.1.0/x64",
+                 "cache/toolcache/Python/3.9.1/x64", "cache/toolcache/go/1.23.0/x64",
+                 "cache/pip/wheels", "cache/npm/_cacache", "cache/gradle/caches", "tmp/build-1",
+                 "seed/Python/3.12.7/x64/Scripts", "seed/node/22.1.0/x64"):
+        (root / name).mkdir(parents=True)
+    for name in ("cache/toolcache/Python/3.12.7/x64/python.exe", "cache/toolcache/Python/3.12.7/x64.complete",
+                 "cache/toolcache/Python/3.12.7/x64/Scripts/pip.exe",
+                 "cache/toolcache/node/22.1.0/x64/node.exe", "cache/toolcache/node/22.1.0/x64.complete",
+                 "cache/toolcache/Python/3.9.1/x64/python.exe", "cache/toolcache/go/1.23.0/x64/go.exe",
+                 "cache/pip/wheels/big.whl", "cache/npm/_cacache/index", "cache/gradle/caches/jar",
+                 "tmp/build-1/out.obj", "tmp/note.txt",
+                 "seed/Python/3.12.7/x64/python.exe", "seed/Python/3.12.7/x64.complete",
+                 "seed/Python/3.12.7/x64/Scripts/pip.exe",
+                 "seed/node/22.1.0/x64/node.exe", "seed/node/22.1.0/x64.complete"):
+        (root / name).write_text(name)
+    env = {"RUNNER_WORK_DIR": str(work), "GITHUB_WORKSPACE": str(work / "app" / "app"),
+           "RUNNER_CACHE_DIR": str(root / "cache"),
+           "RUNNER_TOOL_CACHE": str(root / "cache" / "toolcache"),
+           "RUNNER_TOOLCACHE_SEED": str(root / "seed"), "TEMP": str(root / "tmp")}
+    return root, work, env
+
+
+def _tree(path):
+    return sorted(p.relative_to(path).as_posix() for p in Path(path).rglob("*") if p.is_file())
+
+
+class TestBeginState:
+    def test_after_a_job_nothing_of_it_is_left(self, tmp_path):
+        root, work, env = runner_with_caches(tmp_path)
+        assert runner_disk.main(["completed"], env) == 0
+        # every workspace is gone; the job's own directory stays, empty: the
+        # hook runs in it
+        assert sorted(p.name for p in work.iterdir() if not p.name.startswith("_")) == ["app"]
+        assert list((work / "app" / "app").iterdir()) == []
+        # the profile a job wrote into (HOME is the work directory)
+        assert not (work / ".gitconfig").exists() and not (work / ".cache").exists()
+        assert not (work / "notes-from-a-job.txt").exists() and not (work / "AppData").exists()
+        # the caches and the temp, but not their directories
+        assert sorted(p.name for p in (root / "cache").iterdir()) == ["toolcache"]
+        assert list((root / "tmp").iterdir()) == []
+        # the tool cache is the machine's again
+        assert _tree(root / "cache" / "toolcache") == _tree(root / "seed")
+
+    def test_what_the_runner_keeps_for_itself_stays(self, tmp_path):
+        root, work, env = runner_with_caches(tmp_path)
+        runner_disk.main(["completed"], env)
+        assert (work / "_tool/node/20/node.exe").exists()
+        assert (work / "_actions/actions/checkout/action.yml").exists()
+        assert (work / "_PipelineMapping/org/app").exists()
+        assert (work / "_temp/_runner_file_commands/set_env_1").exists()
+
+    def test_a_tool_version_a_job_installed_into_is_the_machines_again(self, tmp_path):
+        """pip puts a package's launcher in Scripts, npm -g beside node.exe:
+        the version is not what every runner starts with any more."""
+        root, work, env = runner_with_caches(tmp_path)
+        (root / "cache/toolcache/Python/3.12.7/x64/Scripts/black.exe").write_text("job")
+        (root / "cache/toolcache/node/22.1.0/x64/yarn.cmd").write_text("job")
+        runner_disk.main(["completed"], env)
+        assert _tree(root / "cache" / "toolcache") == _tree(root / "seed")
+
+    def test_a_tool_cache_with_no_machine_copy_to_compare_with_is_left_alone(self, tmp_path):
+        root, work, env = runner_with_caches(tmp_path)
+        env["RUNNER_TOOLCACHE_SEED"] = str(root / "absent")
+        runner_disk.main(["completed"], env)
+        assert (root / "cache/toolcache/go/1.23.0/x64/go.exe").exists()
+        assert sorted(p.name for p in (root / "cache").iterdir()) == ["toolcache"]
+
+    def test_a_tool_cache_outside_the_runners_cache_is_never_touched(self, tmp_path):
+        root, work, env = runner_with_caches(tmp_path)
+        elsewhere = tmp_path / "machine-tools"
+        (elsewhere / "ruby" / "3.3").mkdir(parents=True)
+        env["RUNNER_TOOL_CACHE"] = str(elsewhere)
+        runner_disk.main(["completed"], env)
+        assert (elsewhere / "ruby" / "3.3").exists()
+
+    def test_a_link_in_a_cache_is_removed_not_followed(self, tmp_path):
+        root, work, env = runner_with_caches(tmp_path)
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        (outside / "precious").write_text("keep")
+        junction(root / "cache" / "linked", outside)
+        junction(work / "app" / "app" / "node_modules", outside)
+        runner_disk.main(["completed"], env)
+        assert not os.path.lexists(root / "cache" / "linked")
+        assert not os.path.lexists(work / "app" / "app" / "node_modules")
+        assert (outside / "precious").read_text() == "keep"
+
+    def test_a_file_in_use_is_skipped_and_the_rest_goes(self, tmp_path, monkeypatch):
+        root, work, env = runner_with_caches(tmp_path)
+        real = runner_disk._remove
+
+        def held(path):
+            if os.path.basename(path) in ("pip", "src"):
+                raise PermissionError("in use")
+            real(path)
+        monkeypatch.setattr(runner_disk, "_remove", held)
+        assert runner_disk.main(["completed"], env) == 0
+        assert (root / "cache" / "pip").exists() and not (root / "cache" / "npm").exists()
+        assert (work / "app/app/src").exists() and list((root / "tmp").iterdir()) == []
+
+    def test_before_a_job_what_a_killed_job_left_goes_too(self, tmp_path):
+        """A job whose Worker was killed ran no completion hook: the next
+        job's first step finds its leftovers, and starts from the same state
+        all the same. The new job's own workspace and event are not touched."""
+        root, work, env = runner_with_caches(tmp_path)
+        env.update(RUNNER_DISK_FAIL_BELOW_GB="0")
+        assert runner_disk.main(["started"], env) == 0
+        assert sorted(p.name for p in work.iterdir() if not p.name.startswith("_")) == ["app"]
+        assert (work / "app/app/src/main.c").exists()
+        assert (work / "_temp/_github_workflow/event.json").exists()
+        assert not (work / "notes-from-a-job.txt").exists() and not (work / ".gitconfig").exists()
+        assert sorted(p.name for p in (root / "cache").iterdir()) == ["toolcache"]
+        assert list((root / "tmp").iterdir()) == []
+        assert _tree(root / "cache" / "toolcache") == _tree(root / "seed")
+
+    def test_without_the_runners_own_directories_nothing_is_guessed(self, tmp_path):
+        work = runner_tree(tmp_path)
+        assert runner_disk.main(["completed"], {"RUNNER_WORK_DIR": str(work)}) == 0
+        assert (work / "lib").exists() and (work / ".gitconfig").exists()
+
+
 # ---- the .js files GitHub runs ----------------------------------------------
 #
 # GitHub starts a .ps1 hook as `pwsh -command ". '<path>'"`, and a guest's
@@ -354,7 +492,10 @@ class TestNode:
             "RUNNER_DISK_FAIL_BELOW_GB": "0"})
         assert result.returncode == 0, result.stdout + result.stderr
         assert "Disk free before the job:" in result.stdout
-        assert (work / "lib").exists()
+        # However much room there is, every job starts with only its own
+        # workspace: an earlier job's is gone, its own is whole.
+        assert not (work / "lib").exists()
+        assert (work / "app/app/src/main.c").exists()
 
     def test_a_disk_too_full_fails_the_job_with_an_error(self, tmp_path):
         work = runner_tree(tmp_path)

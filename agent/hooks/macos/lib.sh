@@ -228,6 +228,59 @@ clear_gradle_build_cache() {
   return 0
 }
 
+# What is inside directory $1, never $1 itself, and never through a link:
+# find without -L and rm -rf remove a link as a link.
+empty_dir() {
+  if [ -z "$1" ] || [ -L "$1" ] || [ ! -d "$1" ]; then
+    return 0
+  fi
+  find "$1" -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null
+  return 0
+}
+
+# Whether $1 stands beside $2, as the agent lays a runner out (work, cache
+# and tmp under one root): never the account's or the machine's own.
+# Compared as the directories they are: /var is a link to /private/var, and
+# TMPDIR may spell the same place another way.
+beside() {
+  local mine theirs
+  [ -n "$1" ] && [ -n "$2" ] || return 1
+  mine=$(cd "$(dirname "$1")" 2>/dev/null && pwd -P) || return 1
+  theirs=$(cd "$(dirname "$2")" 2>/dev/null && pwd -P) || return 1
+  [ -n "$mine" ] && [ "$mine" = "$theirs" ]
+}
+
+# Back to what a new runner has, while the runner is busy with the job whose
+# hook this is, so it never leaves service for it (until 2026-12-10 the
+# controller drained it after every job to clear it). $1 is `finished` when
+# the job has ended, and its own workspace goes too; otherwise this is the
+# next job's first step, finding what a job that ran no completion hook
+# left. Nothing is removed while it cannot tell which workspace is current.
+begin_state() {
+  local work current cache temp
+  work=${RUNNER_WORK_DIR%/}
+  current=${GITHUB_WORKSPACE:-}
+  if [ -z "$work" ] || [ -L "$work" ] || [ ! -d "$work" ]; then
+    return 0
+  fi
+  case "$current" in
+    "$work"/?*) ;;
+    *) return 0 ;;
+  esac
+  # The job's own directory stays: the hook runs in it.
+  [ "$1" = finished ] && empty_dir "${current%/}"
+  remove_earlier_workspaces
+  # The job's HOME: emptied, and there for the next one.
+  empty_dir "$work/.home"
+  cache=${RUNNER_CACHE_DIR:-}
+  cache=${cache%/}
+  beside "$cache" "$work" && empty_dir "$cache"
+  temp=${TMPDIR:-}
+  temp=${temp%/}
+  beside "$temp" "$work" && empty_dir "$temp"
+  return 0
+}
+
 # 0 to let the job run, REFUSE to fail it on purpose. Whose code it is comes
 # first: a refused job is not measured, let alone cleaned for.
 job_started() {
@@ -237,6 +290,7 @@ job_started() {
     end_the_job
     return "$REFUSE"
   fi
+  begin_state starting
   work=${RUNNER_WORK_DIR:-}
   [ -n "$work" ] || return 0
   clean_below=$(threshold "${RUNNER_DISK_CLEAN_BELOW_GB:-}" 15)
@@ -267,5 +321,6 @@ job_started() {
 job_completed() {
   clear_temp
   clear_stale_derived_data
+  begin_state finished
   return 0
 }

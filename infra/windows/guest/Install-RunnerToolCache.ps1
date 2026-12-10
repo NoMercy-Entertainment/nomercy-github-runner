@@ -52,6 +52,15 @@ $nodeArch = 'x64'
 $work = Join-Path $env:TEMP ('rnr-toolcache-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path $Root, $work | Out-Null
 
+# Readable by every runner's own account, writable by none of them: a
+# runner's job-completed hook compares its tool cache with this copy and puts
+# back the versions a job installed into (agent/hooks/windows/runner_disk.py,
+# `baseline_toolcache`). Under C:\ProgramData\nomercy the folder inherited
+# SYSTEM and Administrators only, and the hook, which runs as the runner,
+# could not read it. Nothing here is secret: published Python and Node builds.
+& icacls.exe $Root /grant '*S-1-5-11:(OI)(CI)RX' /Q | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "could not make $Root readable to the runner accounts" }
+
 function Get-Json([string] $Uri) {
     Invoke-RestMethod -UseBasicParsing -Uri $Uri -TimeoutSec 120
 }
