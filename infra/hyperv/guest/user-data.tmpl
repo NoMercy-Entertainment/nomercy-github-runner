@@ -21,6 +21,24 @@ packages:
   - jq
   - ca-certificates
   - curl
+# An unattended upgrade must never restart a service under running jobs.
+# After the libc6 upgrade of 2026-12-09 06:17 UTC needrestart restarted
+# containerd, systemd-networkd, systemd-resolved and the runner agent on the
+# worker, and every runner lost its connection to the forge mid-job. Security
+# updates still install; needrestart only lists what wants a restart, and the
+# services pick the new libraries up at the next planned restart.
+write_files:
+  - path: /etc/needrestart/conf.d/50-runner-platform.conf
+    owner: root:root
+    permissions: "0644"
+    content: |
+      $nrconf{restart} = 'l';
+      $nrconf{override_rc}{qr(^docker)} = 0;
+      $nrconf{override_rc}{qr(^containerd)} = 0;
+      $nrconf{override_rc}{qr(^runner-)} = 0;
+      $nrconf{override_rc}{qr(^systemd-networkd)} = 0;
+      $nrconf{override_rc}{qr(^systemd-resolved)} = 0;
+      $nrconf{override_rc}{qr(^ssh)} = 0;
 # No swap, as on the WSL distro: a runner that runs out of memory must fail
 # where it can be seen, not page the host.
 swap:
