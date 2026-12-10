@@ -131,8 +131,11 @@ class TestDisk:
 
     def test_the_real_volume_is_read(self, tmp_path, capsys):
         """shutil.disk_usage asks Windows for the volume holding the path,
-        which is the runner's own disk when it is mounted at its folder."""
-        code = runner_disk.check_disk([str(tmp_path)], {}, cleanup=lambda: None)
+        which is the runner's own disk when it is mounted at its folder.
+        How full the volume under the test's own files happens to be is not
+        the subject: CI gives them a 4 GB tmpfs that the suite nearly fills."""
+        code = runner_disk.check_disk([str(tmp_path)], {"RUNNER_DISK_FAIL_BELOW_GB": "0"},
+                                      cleanup=lambda: None)
         assert code == 0 and "Disk free before the job:" in capsys.readouterr().out
 
 

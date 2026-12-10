@@ -159,8 +159,13 @@ def test_on_a_real_disk_the_other_runner_is_byte_identical(kind, tmp_path,
         "cache_scopes"])})
 
     assert _hashes(rt.paths(THEIRS)["root"]) == theirs_before
+    # A macOS job's HOME lives under work, and a cleared workspace gets it
+    # back, empty, before the runner serves again.
+    left = {"work": [".home"]} if kind == "macos" else {}
     for area in ("work", "cache", "tmp"):
-        assert os.listdir(rt.paths(MINE)[area]) == [], area
+        assert os.listdir(rt.paths(MINE)[area]) == left.get(area, []), area
+    if kind == "macos":
+        assert os.listdir(os.path.join(rt.paths(MINE)["work"], ".home")) == []
     for area in ("reg", "logs"):
         assert _hashes(rt.paths(MINE)[area]) == mine_kept[area], \
             f"{area} is not a cache scope and must survive"
