@@ -1052,6 +1052,31 @@ def alarm_list():
     return jsonify(alarms.snapshot())
 
 
+ACK_ALL_MAX = 1000
+
+
+@bp.route("/api/v2/alarms/ack-all", methods=["POST"])
+def alarm_ack_all():
+    """An admin acknowledges every alarm the page shows in one go (admin
+    only, in app.guard). The page sends the keys it drew, so an alarm raised
+    after that is not acknowledged unseen; one that resolved meanwhile is
+    skipped. Each is audited like a single acknowledgement."""
+    keys = (request.get_json(silent=True) or {}).get("keys")
+    if (not isinstance(keys, list) or not keys or len(keys) > ACK_ALL_MAX
+            or not all(isinstance(k, str) and k for k in keys)):
+        return _refuse(400, "keys must be a list of the alarm keys shown")
+    path = _db_path()
+    if not os.path.exists(path):
+        return _refuse(503, "the control plane has not run yet")
+    import alarms
+    book = alarms.AlarmBook(path)
+    actor, now = requested_by(), time.time()
+    done = sum(1 for key in dict.fromkeys(keys) if book.acknowledge(key, actor, now))
+    monitor = alarms.MONITOR
+    monitor.publish(book, monitor.view()["thresholds"])
+    return jsonify(ok=True, acknowledged=done)
+
+
 @bp.route("/api/v2/alarms/<path:key>/ack", methods=["POST"])
 def alarm_ack(key):
     """An admin acknowledges one alarm (admin only, in app.guard): it stays

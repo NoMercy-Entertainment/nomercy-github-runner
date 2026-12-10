@@ -141,6 +141,13 @@ class TestTheAction:
         assert "<details><summary>1 acknowledged</summary>" in out["html"]
         assert "Acknowledge</button>" not in out["html"]
 
+    def test_no_acknowledge_all_once_nothing_is_left(self, client, raised):
+        client.post(f"/api/v2/alarms/{KEY}/ack", json={})
+        html = client.get("/").get_data(as_text=True)
+        banner = html[html.index('id="alarm-banner"'):]
+        assert "data-ack-all" not in banner[:banner.index("</section>")], \
+            "nothing left to acknowledge"
+
     def test_the_banner_folds_it_away_grey(self, client, raised):
         client.post(f"/api/v2/alarms/{KEY}/ack", json={})
         html = client.get("/").get_data(as_text=True)
@@ -149,3 +156,98 @@ class TestTheAction:
         assert "alarm-banner quiet" in banner
         assert "<details" in banner and "1 acknowledged" in banner
         assert "nomercy-mac-mini" in banner and "acknowledged by" in banner
+
+
+# ---- acknowledge all (2026-12-10) -----------------------------------------
+# Seven runners go offline in the same minute and the admin had to press
+# Acknowledge seven times. One button takes every alarm the page shows - only
+# those: one raised after the page drew is left for the admin to see.
+
+OTHERS = ["github-linux-x64-8", "github-linux-x64-9"]
+
+
+def other(name, online=False):
+    return {"id": 100 + OTHERS.index(name), "name": name, "online": online,
+            "labels": ["self-hosted", "Linux", "X64"]}
+
+
+@pytest.fixture
+def many(path, monkeypatch):
+    import api_v2
+    monkeypatch.setattr(api_v2, "_db_path", lambda: path)
+    m = alarms.Monitor(clients=lambda f, env: None)
+    book = alarms.AlarmBook(path)
+    fleet = [runner()] + [other(n) for n in OTHERS]
+    book.observe_runners("github", fleet, T0, alarms.settings({}))
+    book.observe_runners("github", fleet, T0 + 10 * MIN, alarms.settings({}))
+    m.publish(book, alarms.settings({}))
+    monkeypatch.setattr(alarms, "MONITOR", m)
+    return path
+
+
+SHOWN = [KEY] + [f"runner:github:{n}" for n in OTHERS]
+
+
+class TestAcknowledgeAll:
+    def test_every_shown_alarm_is_acknowledged(self, client, many):
+        r = client.post("/api/v2/alarms/ack-all", json={"keys": SHOWN})
+        assert r.status_code == 200 and r.json["acknowledged"] == 3
+        view = client.get("/api/v2/alarms").json
+        assert view["alarms"] == [] and len(view["acknowledged"]) == 3
+        assert len(audit.entries(many, verb="alarm", decision="acknowledged")) == 3
+
+    def test_one_the_page_did_not_show_stays_active(self, client, many):
+        r = client.post("/api/v2/alarms/ack-all", json={"keys": SHOWN[:2]})
+        assert r.json["acknowledged"] == 2
+        [left] = client.get("/api/v2/alarms").json["alarms"]
+        assert left["alarm_key"] == SHOWN[2]
+
+    def test_one_that_resolved_meanwhile_is_skipped(self, client, many):
+        r = client.post("/api/v2/alarms/ack-all",
+                        json={"keys": SHOWN + ["runner:github:nobody", "monitor:self"]})
+        assert r.status_code == 200 and r.json["acknowledged"] == 3
+
+    @pytest.mark.parametrize("body", [{}, {"keys": "all"}, {"keys": [1, 2]}, {"keys": []},
+                                      {"keys": ["k"] * 1001}])
+    def test_a_body_without_a_list_of_keys_is_refused(self, client, many, body):
+        assert client.post("/api/v2/alarms/ack-all", json=body).status_code == 400
+        assert len(client.get("/api/v2/alarms").json["alarms"]) == 3
+
+    @pytest.mark.parametrize("role", ["operator", "viewer"])
+    def test_nobody_but_an_admin_may(self, client, many, role):
+        as_role(role)
+        assert client.post("/api/v2/alarms/ack-all",
+                           json={"keys": SHOWN}).status_code == 403
+        assert audit.entries(many, verb="alarm", decision="acknowledged") == []
+
+    def test_the_banner_offers_it_to_an_admin_with_two_or_more(self, client, many):
+        html = client.get("/").get_data(as_text=True)
+        banner = html[html.index('id="alarm-banner"'):]
+        banner = banner[:banner.index("</section>")]
+        assert "data-ack-all" in banner and "Acknowledge all" in banner
+
+    def test_not_to_anyone_else(self, client, many):
+        as_role("operator")
+        html = client.get("/").get_data(as_text=True)
+        banner = html[html.index('id="alarm-banner"'):]
+        assert "data-ack-all" not in banner[:banner.index("</section>")]
+
+    def test_the_banner_script_offers_it_too(self, client, many):
+        import json
+        import shutil
+        import subprocess
+        from pathlib import Path
+        node = shutil.which("node")
+        if not node:
+            pytest.skip("node runs the real page JavaScript")
+        source = (Path(alarms.__file__).parent / "templates" / "base.html").read_text(
+            encoding="utf-8")
+        body = source[source.index("function alarmBanner("):source.index("// end alarmBanner")]
+        view = json.dumps(client.get("/api/v2/alarms").json)
+        script = (body + f"\nconsole.log(JSON.stringify([alarmBanner({view}, true),"
+                  f" alarmBanner({view}, false)]));")
+        admin, viewer = json.loads(subprocess.run(
+            [node, "-e", script], capture_output=True, text=True, encoding="utf-8",
+            check=True).stdout)
+        assert "data-ack-all" in admin["html"] and "Acknowledge all" in admin["html"]
+        assert "data-ack-all" not in viewer["html"]

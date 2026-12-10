@@ -192,7 +192,8 @@ dialog#confirm.is-danger .dlg-t{color:var(--alert)}
 <body>
 {% if alarm_view %}{% set alarm_items = alarm_view.alarms + alarm_view.degraded %}{% set alarm_acked = alarm_view.acknowledged or [] %}
 <section id="alarm-banner" class="alarm-banner{% if not alarm_items %} quiet{% endif %}" role="alert" aria-label="Alarms"{% if not alarm_items and not alarm_acked %} hidden{% endif %}>
-{%- if alarm_items %}<h2>{{ alarm_items|length }} active alarm{{ '' if alarm_items|length == 1 else 's' }}</h2><ul>
+{%- if alarm_items %}<h2>{{ alarm_items|length }} active alarm{{ '' if alarm_items|length == 1 else 's' }}
+{%- if role == 'admin' and alarm_items|length > 1 %}<button type="button" data-ack-all="1">Acknowledge all</button>{% endif %}</h2><ul>
 {%- for a in alarm_items %}<li><b>{{ a.subject }}</b> · {{ a.message }} <span class="for">({{ a['for'] }})</span>
 {%- if a.detail and a.detail.url and (a.detail.url.startswith('https://') or a.detail.url.startswith('http://')) %} <a href="{{ a.detail.url }}" rel="noopener" target="_blank">open</a>{% endif %}
 {%- if role == 'admin' %}<button type="button" data-ack="{{ a.alarm_key }}">Acknowledge</button>{% endif %}</li>
@@ -217,7 +218,8 @@ function alarmBanner(view, admin = false) {
       const ack = admin ? `<button type="button" data-ack="${esc(a.alarm_key)}">Acknowledge</button>` : '';
       return `<li><b>${esc(a.subject)}</b> · ${esc(a.message)} <span class="for">(${esc(a['for'])})</span>${link}${ack}</li>`;
     }).join('');
-    html += `<h2>${items.length} active alarm${items.length === 1 ? '' : 's'}</h2><ul>${rows}</ul>`;
+    const all = admin && items.length > 1 ? '<button type="button" data-ack-all="1">Acknowledge all</button>' : '';
+    html += `<h2>${items.length} active alarm${items.length === 1 ? '' : 's'}${all}</h2><ul>${rows}</ul>`;
   }
   if (acked.length) {
     const rows = acked.map(a => `<li><b>${esc(a.subject)}</b> · ${esc(a.message)} <span class="for">(${esc(a['for'])}; acknowledged by ${esc(a.acked_by)} at ${esc(a.acked_at)})</span></li>`).join('');
@@ -245,6 +247,20 @@ function alarmBanner(view, admin = false) {
     } catch (e) { /* keep what is shown; the next refresh tries again */ }
   }
   banner.addEventListener('click', async ev => {
+    if (ev.target.dataset && ev.target.dataset.ackAll) {
+      // Only the alarms drawn now: one raised after this is left to be seen.
+      const keys = [...banner.querySelectorAll('button[data-ack]')].map(b => b.dataset.ack);
+      if (!keys.length) return;
+      const yes = await confirmDialog({title: `Acknowledge all ${keys.length} alarms?`,
+        body: 'They stay listed, greyed, and nothing more is sent about them until they resolve.',
+        confirm: 'Acknowledge all', danger: false});
+      if (!yes) return;
+      await fetch('/api/v2/alarms/ack-all',
+                  {method: 'POST', credentials: 'same-origin',
+                   headers: {'Content-Type': 'application/json'}, body: JSON.stringify({keys})});
+      refresh();
+      return;
+    }
     const key = ev.target.dataset && ev.target.dataset.ack;
     if (!key) return;
     const yes = await confirmDialog({title: 'Acknowledge this alarm?',
