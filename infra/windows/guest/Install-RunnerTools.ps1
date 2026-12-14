@@ -65,7 +65,8 @@ $Tools = [ordered]@{
     'pwsh'   = @{ Package = 'Microsoft.PowerShell'; Dir = 'C:\Program Files\PowerShell\7' }
     'node'   = @{ Package = 'OpenJS.NodeJS';        Dir = 'C:\Program Files\nodejs' }
     'python' = @{ Package = 'Python.Python.3.12';   Dir = 'C:\Program Files\Python312' }
-    'dotnet' = @{ Package = 'Microsoft.DotNet.SDK.10'; Dir = 'C:\Program Files\dotnet' }
+    'dotnet-10' = @{ Package = 'Microsoft.DotNet.SDK.10'; Dir = 'C:\Program Files\dotnet'; SdkMajor = 10 }
+    'dotnet-11' = @{ Package = 'Microsoft.DotNet.SDK.11'; Dir = 'C:\Program Files\dotnet'; SdkMajor = 11 }
     'cmake'  = @{ Package = 'Kitware.CMake';        Dir = 'C:\Program Files\CMake\bin' }
     'go'     = @{ Package = 'GoLang.Go';            Dir = 'C:\Program Files\Go\bin' }
     'java'   = @{ Package = 'EclipseAdoptium.Temurin.21.JDK'
@@ -114,6 +115,15 @@ function Get-MachinePathDirs {
 function Resolve-ForService([string]$Command) {
     # Exactly what a service can do: look through the machine PATH, nothing
     # else. No user profile, no session PATH, no App Execution Aliases.
+    # Both SDKs share dotnet.exe. A runtime alone also provides that command.
+    $major = $Tools[$Command].SdkMajor
+    if ($major) {
+        $dotnet = Resolve-ForService 'dotnet'
+        if ($dotnet -and ((& $dotnet --list-sdks) -match "^$major\.0\.\d+ ")) {
+            return $dotnet
+        }
+        return $null
+    }
     foreach ($dir in (Get-MachinePathDirs)) {
         foreach ($ext in '.exe', '.cmd', '.bat') {
             $candidate = Join-Path $dir ($Command + $ext)

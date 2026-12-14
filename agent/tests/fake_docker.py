@@ -170,7 +170,7 @@ class FakeDocker:
                 i += 1
                 continue
             if a in ("--name", "--restart", "--stop-timeout", "--cpus",
-                     "--memory", "--memory-swap", "--cpuset-cpus",
+                     "--memory", "--memory-swap", "--memory-reservation", "--cpuset-cpus",
                      "--log-driver", "--log-opt", "--network", "--entrypoint"):
                 opts[a.lstrip("-")] = args[i + 1]
                 i += 2
@@ -351,7 +351,7 @@ class FakeDocker:
     }
 
     #: What a heartbeat asks of several units at once: what each may use.
-    CAPS = "{{.Name}}\t{{.HostConfig.CpusetCpus}}\t{{.HostConfig.NanoCpus}}\t{{.HostConfig.MemorySwap}}"
+    CAPS = "{{.Name}}\t{{.HostConfig.CpusetCpus}}\t{{.HostConfig.NanoCpus}}\t{{.HostConfig.MemorySwap}}\t{{.HostConfig.Memory}}"
 
     def _inspect(self, args, input):
         if "--format" in args and                 args[args.index("--format") + 1] == self.CAPS:
@@ -364,7 +364,8 @@ class FakeDocker:
                 nano = int(float(c.get("cpus") or 0) * 1e9)
                 from agent.runtimes.linux_container import memory_bytes
                 swap = memory_bytes(c.get("memory-swap", "0"))
-                lines.append(f"/{n}\t{c.get('cpuset-cpus', '')}\t{nano}\t{swap}")
+                memory = memory_bytes(c.get("memory", "0"))
+                lines.append(f"/{n}\t{c.get('cpuset-cpus', '')}\t{nano}\t{swap}\t{memory}")
             return True, os.linesep.join(lines), ""
         name = args[-1]
         missing = self._need(name)

@@ -8,6 +8,18 @@ if [ "$(uname -m)" != x86_64 ]; then
   exit 1
 fi
 
+# Both listeners use the machine-wide installation, outside their job homes.
+# SHA-512 from Microsoft's 11.0 releases.json for the Intel macOS installer.
+if ! dotnet --list-sdks | grep -Eq '^11\.0\.[0-9]+ '; then
+  pkgdir="$(mktemp -d)"
+  pkg="$pkgdir/dotnet-sdk-11.0.101-osx-x64.pkg"
+  trap 'rm -f "$pkg"; rmdir "$pkgdir"' EXIT
+  curl -fsSL --retry 3 "https://builds.dotnet.microsoft.com/dotnet/Sdk/11.0.101/${pkg##*/}" -o "$pkg"
+  printf '%s  %s\n' '007fc6d2366db135aefc7bc9eeb820fe972cc9fa383fed73d1c1357989249d8092253cddc13dc3b82d2d9414d0c4f081826ecd7442644c1cdfb56e1f48b99c5d' "$pkg" | shasum -a 512 -c -
+  sudo /usr/sbin/installer -pkg "$pkg" -target /
+  dotnet --list-sdks | grep -E '^11\.0\.[0-9]+ '
+fi
+
 if ! command -v rustup >/dev/null 2>&1; then
   brew install rustup
   brew link --force rustup
@@ -48,4 +60,4 @@ test -f "$sdk/platforms/android-35/android.jar"
 test -x "$sdk/platform-tools/adb"
 test -x "$sdk/build-tools/35.0.0/aapt2"
 xcrun --find clang >/dev/null
-echo 'macOS runner toolchains ready: Xcode, Rust and Android SDK.'
+echo 'macOS runner toolchains ready: Xcode, .NET 11, Rust and Android SDK.'

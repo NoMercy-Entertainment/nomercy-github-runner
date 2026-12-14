@@ -73,10 +73,10 @@
         # worker's job-image registry (guest\job-image-registry.sh). Both
         # carry the hosted tool cache (images/linux/unit/toolcache).
         # docker build -f images/linux/unit/Dockerfile.jammy \
-        #   -t nomercy/job-ubuntu-22.04:20261027 images/linux/unit
+        #   -t nomercy/job-ubuntu-22.04:20261215 images/linux/unit
         JobImages = @(
-            'nomercy/github-runner-base:tools-20261130'
-            'nomercy/job-ubuntu-22.04:20261027'
+            'nomercy/github-runner-base:tools-20261215'
+            'nomercy/job-ubuntu-22.04:20261215'
         )
     }
 
@@ -92,7 +92,10 @@
         # docker build -f images/linux/unit/Dockerfile.apt \
         #   --build-arg BASE=nomercy/github-runner-base:tools-20261027.2 \
         #   -t nomercy/github-runner-base:tools-20261130 images/linux/unit
-        BaseImage   = 'nomercy/github-runner-base:tools-20261130'
+        # docker build -f images/linux/unit/Dockerfile.dotnet \
+        #   --build-arg BASE=nomercy/github-runner-base:tools-20261130 \
+        #   -t nomercy/github-runner-base:tools-20261215 images/linux/unit
+        BaseImage   = 'nomercy/github-runner-base:tools-20261215'
         RunnerMemGB = 16
         DrainGroup  = 'drain'
         RunnerGroup = 'Fillz'

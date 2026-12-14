@@ -27,6 +27,21 @@ install -m 644 bundle/ca.pem /etc/runner-agent/ca.pem
 install -m 600 agent.json /etc/runner-agent/agent.json
 install -m 644 runner-agent.service /etc/systemd/system/runner-agent.service
 
+# These limits are measured for this worker's separate ext4 data disk only.
+# A fresh VM may still be waiting for its data disk and swap provisioning.
+if [[ -f configure-runner-io-cost.sh && "$(hostname -s)" == rnr-linux-1 ]]; then
+  if mountpoint -q /var/lib/runner-data; then
+    bash configure-runner-io-cost.sh --apply
+    if grep -q '^/var/lib/runner-data/swapfile ' /proc/swaps; then
+      bash configure-runner-memory.sh --apply
+    else
+      echo 'Runner swap not active yet; apply configure-runner-memory.sh after provisioning.' >&2
+    fi
+  else
+    echo 'Runner disk not mounted yet; apply disk and memory policies after provisioning.' >&2
+  fi
+fi
+
 # --- the unit images ----------------------------------------------------------------
 # The build unpacks the image it writes, so nothing here has to create a
 # container to make the first one faster. A throwaway container for that was

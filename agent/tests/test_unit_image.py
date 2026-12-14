@@ -314,6 +314,34 @@ class TestThePhpRepository:
         assert "images/linux/unit/apt/php-repository.sh" in base
 
 
+class TestDotnet11:
+    @pytest.mark.parametrize("dockerfile", ("Dockerfile.github", "Dockerfile.tools",
+                                             "Dockerfile.jammy", "Dockerfile.dotnet"))
+    def test_existing_bases_gain_the_sdk(self, dockerfile):
+        df = code(read(dockerfile))
+        assert "COPY install-dotnet11.sh" in df
+        assert re.search(r"RUN sh /(?:runner|tmp)/install-dotnet11\.sh", df)
+
+    def test_base_preserves_earlier_channels(self):
+        base = code(read("..", "..", "..", "dockerfile"))
+        for major in (8, 9, 10):
+            assert f"--channel {major}.0 --install-dir /opt/dotnet" in base
+        assert "DOTNET_ROOT=/opt/dotnet sh /tmp/install-dotnet11.sh" in base
+
+    def test_sdk_is_verified_before_extraction(self):
+        install = code(read("install-dotnet11.sh"))
+        assert re.search(r"^\s*version=11\.0\.\d+$", install, re.M)
+        assert re.search(r"^\s*sha512=[0-9a-f]{128}$", install, re.M)
+        assert install.index("sha512sum -c") < install.index("tar -xzf")
+
+    def test_github_can_restore_the_sdk_after_disk_cleanup(self):
+        for dockerfile in ("Dockerfile.github", "Dockerfile.hooks"):
+            assert "COPY install-dotnet11.sh /runner/" in read(dockerfile)
+        cleanup = code(read("runner", "cleanup"))
+        assert "dotnet --list-sdks" in cleanup
+        assert "sh /runner/install-dotnet11.sh" in cleanup
+
+
 class TestGcloud:
     """GitHub's own ubuntu-24.04 has gcloud; ours did not, and nomercy-app-kmp's
     play-inspect.yml failed on beast-unit with `gcloud: command not found`

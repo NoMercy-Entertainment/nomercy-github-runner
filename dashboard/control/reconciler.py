@@ -568,7 +568,7 @@ class Reconciler:
         directories on another, 2026-12-05). Asked for by the fleet's cache
         policy (`after_job`), once per job: when the runner is seen idle
         after it was seen busy, or after a finished job the workers reported,
-        and once after this controller started. Returns True when it asked."""
+        and on startup unless the latest job was already cleared."""
         if not spec or spec.get('platform') not in ('windows', 'macos'):
             return False
         policy = spec.get('cache_policy') or {}
@@ -599,10 +599,13 @@ class Reconciler:
                 or spec.get('current_operation')):
             return False
         finished = self._last_finished_job(rid)
-        if rid not in done:
-            reason = 'start'                    # nothing is known of before
-        elif owed.get(rid):
+        if owed.get(rid):
             reason = owed[rid]
+        elif rid not in done:
+            if finished is not None and self._already_cleared(rid, finished, policy.get("scopes")):
+                done[rid] = finished
+                return False
+            reason = 'start'
         elif finished is not None and finished != done[rid]:
             reason = 'job'
         else:
@@ -613,6 +616,34 @@ class Reconciler:
         owed.pop(rid, None)
         report.did('after_job_clear', rid)
         return True
+
+    def _already_cleared(self, runner_id, finished, scopes):
+        """A controller deploy must not drain a clean single-runner fleet.
+
+        Compare controller-side receipt and request times. A reset requested
+        before a job, a failed reset or an unseen completion proves nothing.
+        """
+        with schema.connect(self.path) as connection:
+            row = connection.execute(
+                "SELECT e.sequence, e.received_at, o.requested_at, o.state, o.result "
+                "FROM (SELECT sequence, received_at, runner_id FROM job_events "
+                "WHERE runner_id=? ORDER BY sequence DESC LIMIT 1) e "
+                "JOIN operations o ON o.runner_id=e.runner_id "
+                "WHERE o.verb='clear_cache' AND o.requested_by='after-job' "
+                "ORDER BY o.rowid DESC LIMIT 1", (runner_id,)).fetchone()
+        if not row or row[0] != finished or row[3] != 'succeeded':
+            return False
+        try:
+            # A completed operation can still report errors for one directory.
+            result = json.loads(row[4])
+            if (result.get("partial") is not False or result.get("errors") != {}
+                    or not scopes or not isinstance(result.get("per_scope"), dict)
+                    or not set(scopes).issubset(result["per_scope"])):
+                return False
+            return datetime.fromisoformat(row[2].replace('Z', '+00:00')) > datetime.fromisoformat(
+                row[1].replace('Z', '+00:00'))
+        except (ValueError, TypeError, AttributeError):
+            return False
 
     def _failed_automatic_clear(self, runner_id):
         """The id of this runner's latest operation when that is a failed

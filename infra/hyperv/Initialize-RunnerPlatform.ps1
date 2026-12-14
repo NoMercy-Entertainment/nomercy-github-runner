@@ -205,6 +205,12 @@ try {
         Write-LfFile (Join-Path $wStage 'runner-agent.service') (Get-Content -Raw (Join-Path $PSScriptRoot 'guest\runner-agent.service'))
         Write-LfFile (Join-Path $wStage 'setup.sh') (Get-Content -Raw (Join-Path $PSScriptRoot 'guest\setup-worker.sh'))
         Write-LfFile (Join-Path $wStage 'job-image-registry.sh') (Get-Content -Raw (Join-Path $PSScriptRoot 'guest\job-image-registry.sh'))
+        if ($name -eq 'rnr-linux-1') {
+            foreach ($policy in @('configure-runner-memory.sh','configure-runner-io-cost.sh',
+                                  'runner_io_guard.py','runner-io-guard.service')) {
+                Write-LfFile (Join-Path $wStage $policy) (Get-Content -Raw (Join-Path $PSScriptRoot "guest\$policy"))
+            }
+        }
         if ($jobImages.Count -gt 0) {
             Write-LfFile (Join-Path $wStage 'JOB_IMAGES') (($jobImages -join "`n") + "`n")
         }

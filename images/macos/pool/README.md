@@ -20,9 +20,11 @@ provider templates, each containing executable `run`, `register`, `deregister`:
 * `forgejo-runner-v13.1.0-macos-r20260921`
 
 Before freezing a new base, run `install-runner-toolchains.sh` in the guest as
-the listener user. It fills the Rust and Android SDK gaps beside the existing
-Xcode, Java, PHP, .NET, Go and other tools. The shared production guest needs
-the same script so GitHub and Forgejo jobs see one toolchain.
+the listener user. It installs Rust, the Android SDK and the Intel .NET 11 SDK
+alongside the existing toolchains. The .NET package needs sudo. Check that
+`/usr/local/bin/dotnet --list-sdks` shows both 10 and 11. The two existing
+guest overlays received SDK 11 separately on 2026-12-15. A fresh overlay
+from the October base still needs this step.
 
 Then run `install-runner-toolcache.sh` as the same user. It fills
 `/Users/runner/hostedtoolcache` with the Python and Node versions jobs ask

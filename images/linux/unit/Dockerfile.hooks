@@ -8,6 +8,7 @@ FROM ${BASE}
 # compares against the image (run, job-started.sh, job_started.py,
 # runner_guard.py).
 COPY runner/cleanup.py runner/idle_recover.py /runner/
+COPY install-dotnet11.sh /runner/
 COPY runner/cleanup /runner/
 RUN chmod 0755 /runner/cleanup \
     && chmod 0644 /runner/cleanup.py /runner/idle_recover.py \

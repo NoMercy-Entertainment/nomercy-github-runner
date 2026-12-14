@@ -16,6 +16,8 @@ RUN sh /tmp/apt/php-repository.sh && sh /tmp/apt/google-cloud-cli.sh \
     && rm -rf /tmp/apt && apt-get clean && rm -rf /var/lib/apt/lists/*
 COPY toolcache/ /tmp/toolcache/
 RUN bash /tmp/toolcache/install.sh 24.04 /opt/hostedtoolcache && rm -rf /tmp/toolcache
+COPY install-dotnet11.sh /tmp/install-dotnet11.sh
+RUN sh /tmp/install-dotnet11.sh && rm /tmp/install-dotnet11.sh
 RUN command -v javac && command -v php && command -v dotnet && command -v adb && command -v clang++ \
     && command -v gcloud
 ENTRYPOINT []

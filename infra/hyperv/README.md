@@ -2,6 +2,11 @@
 
 The original deployment notes below describe phase 5, not current capacity.
 
+For the current fleet, see the [2026-12-12 resource investigation and operating
+procedure](../../docs/operations/incidents/2026-12-12-runner-memory-io.md).
+Use `Measure-RunnerPressure.ps1` on the host for bounded read-only samples.
+The I/O and memory services run inside `rnr-linux-1`.
+
 ## Original phase 5 deployment
 
 Two VMs on an internal network of their own: the control plane, running the

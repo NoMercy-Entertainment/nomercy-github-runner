@@ -107,9 +107,20 @@ try {
         Assert-NativeBinary $rustBinary
         Invoke-Checked $rustBinary @()
     }
-    Test-Build '.NET build and run' {
-        Invoke-Checked dotnet @('new', 'console', '--framework', 'net10.0', '--output', 'dotnet-smoke', '--no-restore')
-        Invoke-Checked dotnet @('run', '--project', 'dotnet-smoke', '--configuration', 'Release')
+    foreach ($major in 10, 11) {
+        Test-Build ".NET $major build and run" {
+            $project = New-Item -ItemType Directory -Path "dotnet-smoke-$major"
+            Push-Location -LiteralPath $project.FullName
+            try {
+                # Exercise each SDK even when a newer one is the default.
+                @{ sdk = @{ version = "$major.0.100"; rollForward = 'latestFeature'; allowPrerelease = $false } } |
+                    ConvertTo-Json -Depth 3 | Set-Content -LiteralPath global.json -Encoding Ascii
+                Invoke-Checked dotnet @('new', 'console', '--framework', "net$major.0", '--no-restore')
+                Invoke-Checked dotnet @('run', '--configuration', 'Release')
+            } finally {
+                Pop-Location
+            }
+        }
     }
     Test-Build 'Go build and run' {
         [IO.File]::WriteAllText((Join-Path $smoke 'hello.go'), 'package main' + "`n" + 'import "fmt"' + "`n" + 'func main() { fmt.Println("Go build OK") }')

@@ -59,7 +59,11 @@ from .localfs import df_figures
 
 #: What a heartbeat asks of several units at once: what each may use.
 CAPS_FORMAT = ("{{.Name}}\t{{.HostConfig.CpusetCpus}}\t{{.HostConfig.NanoCpus}}"
-               "\t{{.HostConfig.MemorySwap}}")
+               "\t{{.HostConfig.MemorySwap}}\t{{.HostConfig.Memory}}")
+
+# Soft reclaim protection for the listener, nested daemon and idle working
+# set. The dedicated worker gives their parent system.slice a matching budget.
+IDLE_RESERVE = 512 * 1024**2
 
 #: Where each storage area is mounted inside the unit.
 MOUNTS = {"work": "/runner/work", "docker": "/var/lib/docker",
@@ -354,6 +358,8 @@ class LinuxContainerRuntime:
             args += ["--cpus", cpus]
         if memory not in ("", "0"):
             args += ["--memory", memory, "--memory-swap", str(memory_swap) if memory_swap is not None else memory]
+            if managed and memory_bytes(memory) >= 2 * IDLE_RESERVE:
+                args += ["--memory-reservation", str(IDLE_RESERVE)]
         if spec.get("cpuset"):
             args += ["--cpuset-cpus", str(spec["cpuset"])]
 
@@ -727,7 +733,7 @@ class LinuxContainerRuntime:
         cores = {}
         for line in (out.splitlines() if ok else []):
             parts = line.split("\t")
-            if len(parts) != 4:
+            if len(parts) != 5:
                 continue
             rid = names.get(parts[0].lstrip("/"))
             if rid is not None:
@@ -737,6 +743,10 @@ class LinuxContainerRuntime:
                     swap = -1
                 cores[rid] = {"cpu_cores": cpu.ceiling(parts[1], parts[2]),
                               "mem_swap_limit_bytes": swap if swap > 0 else None}
+                # With Hyper-V Dynamic Memory, docker stats can report a
+                # stale daemon-wide RAM size below the actual cgroup limit.
+                if parts[4].isdigit() and int(parts[4]) > 0:
+                    cores[rid]["mem_limit_bytes"] = int(parts[4])
         return cores
 
     def jobs(self, runner_ids):

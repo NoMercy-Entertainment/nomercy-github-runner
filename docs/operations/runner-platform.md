@@ -8,6 +8,10 @@ what to do when something goes wrong. The design is
 
 ## 1. Where things stand
 
+For the 17 active runners on 2026-12-12, see the
+[live resource policy, measurements and recovery procedure](incidents/2026-12-12-runner-memory-io.md).
+The September snapshot below predates the Windows VM and the two separate macOS appliances.
+
 As of 2026-09-24. Every runner below is built, registered and driven by the
 controller; nothing is started by hand.
 

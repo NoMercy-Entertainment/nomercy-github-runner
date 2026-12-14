@@ -33,6 +33,16 @@ def test_invalid_direct_runtime_request_creates_no_storage():
     assert not docker.volumes and not docker.containers
 
 
+def test_read_back_hard_limit_overrides_daemons_stale_ram_size():
+    docker = FakeDocker()
+    runtime = LinuxContainerRuntime(run=docker)
+    runtime.create(RID, {"image": "unit:1", "memory": "16g", "memory_swap": "32g"})
+    sample = runtime.telemetry_all([RID])[RID]
+    assert sample["mem_limit_bytes"] == 16 * GIB
+    assert sample["mem_swap_limit_bytes"] == 32 * GIB
+    assert sample["mem_used_bytes"] == 100 * 1024**2
+
+
 def test_worker_memory_is_measured_from_meminfo(tmp_path):
     path = tmp_path / "meminfo"
     path.write_text("MemTotal: 1000 kB\nMemFree: 300 kB\nSwapTotal: 2000 kB\n")

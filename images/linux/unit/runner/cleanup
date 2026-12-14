@@ -23,4 +23,12 @@ if [ -f /runner/restore_packages.py ]; then
     echo 'image package restore incomplete; the next job end will retry' >&2
   }
 fi
+# A disk cleanup step can remove /usr/share/dotnet. The SDK was unpacked
+# from a tarball, so restoring the image's apt packages cannot bring it back.
+if [[ ${RUNNER_KIND:-} == github && -f /runner/install-dotnet11.sh ]] &&
+   ! /usr/share/dotnet/dotnet --list-sdks 2>/dev/null | grep -Eq '^11\.0\.[0-9]+ '; then
+  DOTNET_ROOT=/usr/share/dotnet timeout --kill-after=5s 180s sh /runner/install-dotnet11.sh || {
+    echo '.NET 11 restore incomplete; the next job end will retry' >&2
+  }
+fi
 exit 0

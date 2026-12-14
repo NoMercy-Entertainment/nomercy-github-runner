@@ -15,5 +15,8 @@ RUN bash /tmp/toolcache/install.sh 22.04 /opt/hostedtoolcache && rm -rf /tmp/too
     && mkdir -p /opt/nomercy && ln -sfn "$newest" /opt/nomercy/node \
     && PATH="/opt/nomercy/node/bin:$PATH" corepack enable \
     && /opt/nomercy/node/bin/node --version
+ENV DOTNET_ROOT=/usr/share/dotnet
+COPY install-dotnet11.sh /tmp/install-dotnet11.sh
+RUN sh /tmp/install-dotnet11.sh && rm /tmp/install-dotnet11.sh
 ENV RUNNER_TOOL_CACHE=/opt/hostedtoolcache \
     PATH=/opt/nomercy/node/bin:/opt/acttoolcache/node/24.19.0/x64/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/snap/bin

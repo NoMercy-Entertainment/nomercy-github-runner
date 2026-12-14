@@ -1,3 +1,4 @@
+import json
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -28,11 +29,15 @@ def test_budget_preserves_active_jobs_and_rejects_stale_measurements(state, age,
         assert calls[0][1]['requested_by'] == 'cache-budget'
 
 
-def _after_job(policy=None, finished=None):
+def _after_job(policy=None, finished=None, path=None):
     calls, did = [], []
     reconciler = object.__new__(Reconciler)
     reconciler.service = SimpleNamespace(clear_cache=lambda *a, **kw: calls.append((a, kw)))
     reconciler._last_finished_job = lambda rid: finished[0] if finished else None
+    if path:
+        reconciler.path = path
+    else:
+        reconciler._already_cleared = lambda rid, sequence, scopes: False
     report = SimpleNamespace(did=lambda *a: did.append(a))
     def see(state, platform='windows', pending=None):
         spec = dict(platform=platform, runner_id='runner', actual_state=state,
@@ -41,6 +46,44 @@ def _after_job(policy=None, finished=None):
                     telemetry={})
         reconciler._queue_cache_budget(spec, report)
     return see, calls
+
+
+_CLEARED = {"per_scope": {"workspace": 10, "temp": 0}, "errors": {}, "partial": False}
+
+
+@pytest.mark.parametrize("requested,state,result,expected", [
+    ("2026-12-10T02:20:31Z", "succeeded", _CLEARED, 0),
+    ("2026-12-10T02:20:07Z", "succeeded", _CLEARED, 1),
+    ("2026-12-10T02:20:31Z", "failed", _CLEARED, 1),
+    ("2026-12-10T02:20:31Z", "succeeded", None, 1),
+    ("2026-12-10T02:20:31Z", "succeeded", dict(_CLEARED, partial=True), 1),
+    ("2026-12-10T02:20:31Z", "succeeded", dict(_CLEARED, errors={"temp": "busy"}), 1),
+    ("2026-12-10T02:20:31Z", "succeeded", dict(_CLEARED, per_scope={"temp": 0}), 1),
+])
+def test_restart_only_skips_a_proven_completed_reset(tmp_path, requested, state, result, expected):
+    from store import schema
+    path = str(tmp_path / "control.db")
+    schema.init(path)
+    with schema.connect(path) as c:
+        c.execute("PRAGMA foreign_keys=OFF")
+        c.execute("INSERT INTO job_events VALUES (10,'host','event','runner','forgejo',?, '{}')",
+                  ("2026-12-10T02:20:07.628724+00:00",))
+        c.execute("INSERT INTO operations (operation_id,runner_id,verb,requested_by,requested_at,state,result)"
+                  " VALUES ('op','runner','clear_cache','after-job',?,?,?)",
+                  (requested, state, json.dumps(result)))
+    policy = {"enabled": True, "after_job": True, "scopes": ["workspace", "temp"]}
+    finished = [10]
+    see, calls = _after_job(policy, finished=finished, path=path)
+    see('idle')
+    see('idle')
+    assert len(calls) == expected
+    finished[0] = 11
+    see('idle')
+    assert len(calls) == expected + 1
+    see, calls = _after_job(policy, finished=[10], path=path)
+    see('busy')
+    see('idle')
+    assert len(calls) == 1
 
 
 def test_a_runner_is_reset_once_after_the_controller_starts_and_after_every_job():

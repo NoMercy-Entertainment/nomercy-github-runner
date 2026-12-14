@@ -35,6 +35,8 @@ RUN sed -i "s|http://archive.ubuntu.com|http://${UBUNTU_MIRROR}|g" /etc/apt/sour
     /tmp/dotnet-install.sh --channel 8.0 --install-dir /opt/dotnet && \
     /tmp/dotnet-install.sh --channel 9.0 --install-dir /opt/dotnet && \
     /tmp/dotnet-install.sh --channel 10.0 --install-dir /opt/dotnet
+COPY images/linux/unit/install-dotnet11.sh /tmp/install-dotnet11.sh
+RUN DOTNET_ROOT=/opt/dotnet sh /tmp/install-dotnet11.sh
 
 # ── Java 25 (Adoptium) ─────────────────────────────────────────────────────
 FROM ubuntu:24.04 AS stage-java25

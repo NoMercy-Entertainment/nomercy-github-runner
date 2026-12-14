@@ -482,12 +482,12 @@ def _controller_collector():
                         watch = DatabaseChanges(service.specs.path)
                         projection = NativeHistory(service.specs.path)
                         watched_path = service.specs.path
-                    specs = [s for s in service.specs.list() if s.get("exec_unit_ref")
+                    by_id = {s["runner_id"]: s for s in service.specs.list()}
+                    specs = [s for s in by_id.values() if s.get("exec_unit_ref")
                              and s.get("actual_state") != "absent"]
                     if not mapped:
                         for spec in specs:
                             history.record_controller_logs(spec, "")
-                    by_id = {spec["runner_id"]: spec for spec in service.specs.list()}
                     while True:
                         events = JobEvents(service.specs.path).after(projection.sequence())
                         if not events:
@@ -497,13 +497,21 @@ def _controller_collector():
                     now = time.time()
                     stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))
                     native = set()
+                    workers = {}
                     for spec in specs:
-                        worker = service.inventory.get(spec.get("host_id")) or {}
+                        host = spec.get("host_id")
+                        if host not in workers:
+                            workers[host] = service.inventory.get(host) or {}
+                        worker = workers[host]
                         if (worker.get("capabilities") or {}).get("job_events") == 1:
                             native.add(spec["runner_id"])
                             # Reuse only the already-received resource sample;
                             # no worker operation or forge request is made.
-                            history.record_controller_logs(spec, "", stamp)
+                            # The initial mapping above already linked the names.
+                            # Opening history.db for every idle runner on every
+                            # control change only creates disposable WAL files.
+                            if spec.get("actual_state") in ("busy", "draining"):
+                                history.record_controller_logs(spec, "", stamp)
                     def collect(spec):
                         rid = spec["runner_id"]
                         since = min(86400, max(60, int(now - last_read.get(rid, now - 86400)) + 30))

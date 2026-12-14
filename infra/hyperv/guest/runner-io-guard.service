@@ -1,0 +1,20 @@
+[Unit]
+Description=Reduce runner disk traffic during sustained high activity
+Requires=runner-io-cost.service
+After=runner-io-cost.service
+RequiresMountsFor=/var/lib/runner-data
+
+[Service]
+ExecStart=/usr/bin/python3 -I -B /usr/local/sbin/runner_io_guard.py
+Restart=on-failure
+RestartSec=30s
+MemoryMax=64M
+RuntimeDirectory=runner-io-guard
+RuntimeDirectoryPreserve=restart
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/sys/fs/cgroup/io.cost.qos
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

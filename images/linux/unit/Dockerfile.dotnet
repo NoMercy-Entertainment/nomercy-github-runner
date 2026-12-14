@@ -1,0 +1,7 @@
+# Add the SDK to a deployed GitHub unit or Forgejo job image without
+# rebuilding its other toolchains, hooks or locally patched Worker.
+ARG BASE=nomercy/runner-unit-github:begin5-20261205
+FROM ${BASE}
+ENV DOTNET_ROOT=/usr/share/dotnet
+COPY install-dotnet11.sh /tmp/install-dotnet11.sh
+RUN sh /tmp/install-dotnet11.sh && rm /tmp/install-dotnet11.sh

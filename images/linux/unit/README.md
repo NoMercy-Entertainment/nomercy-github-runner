@@ -52,6 +52,43 @@ The controller is told which image a cell's units use by
 `RUNNER_UNIT_IMAGE_<PROVIDER>_<PLATFORM>`, for example
 `RUNNER_UNIT_IMAGE_FORGEJO_LINUX=nomercy/runner-unit-forgejo:<version>`.
 
+### .NET SDKs
+
+The GitHub unit and both Forgejo job images include the .NET 11 SDK.
+`install-dotnet11.sh` verifies the Linux x64 archive against the SHA-512
+from [Microsoft's release metadata](https://builds.dotnet.microsoft.com/dotnet/release-metadata/11.0/releases.json)
+and installs it alongside existing SDKs. The full image also ships SDKs
+8, 9 and 10. Use `dotnet --list-sdks` to check a unit and a project's
+`global.json` to select an older SDK.
+
+To extend an existing GitHub unit without rebuilding the Worker, apply the
+SDK layer followed by the cleanup hook. At startup and job completion the
+hook restores SDK 11 if a disk cleanup step removed it.
+
+```sh
+docker build -f images/linux/unit/Dockerfile.dotnet \
+  --build-arg BASE=nomercy/runner-unit-github:begin5-20261205 \
+  -t nomercy/runner-unit-github:dotnet11-20261215 images/linux/unit
+docker build -f images/linux/unit/Dockerfile.hooks \
+  --build-arg BASE=nomercy/runner-unit-github:dotnet11-20261215 \
+  -t nomercy/runner-unit-github:dotnet11-restore-20261215 images/linux/unit
+```
+
+For Forgejo, apply only `Dockerfile.dotnet` to each job image. The
+2026-12-15 builds use `nomercy/github-runner-base:tools-20261130` and
+`nomercy/job-ubuntu-22.04:20261027` as their bases. Publish both builds
+to the worker registry as described below.
+
+New registrations use `tools-20261215` and `20261215`. The three existing
+Forgejo units kept their labels and registrations. Their nested engines pin
+the new images under the old label names. The worker registry serves those
+names as aliases too, so another pull gets the same SDK. The original
+manifests remain available under `tools-20261130-before-dotnet11` and
+`20261027-before-dotnet11`. The previous Linux fleet settings are in
+`/data/maintenance/dotnet11-20261215/previous-defaults.json` on the controller.
+
+## Cleanup
+
 Every unit is the same before a job, whatever ran on it before. `/runner/cleanup`
 (`cleanup.py`) brings a unit back to the state a new one has:
 

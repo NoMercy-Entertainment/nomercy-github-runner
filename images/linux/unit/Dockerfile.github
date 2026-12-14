@@ -16,6 +16,9 @@ RUN sh /tmp/php-repository.sh && rm /tmp/php-repository.sh \
         python3 util-linux clang clang-format clang-tidy \
     && apt-get clean && rm -rf /var/lib/apt/lists/*
 
+COPY install-dotnet11.sh /runner/install-dotnet11.sh
+RUN sh /runner/install-dotnet11.sh
+
 # 40GB, as the GitHub fleet's nested engines have: its builds are heavier.
 ENV RUNNER_KIND=github \
     RUNNER_BUILD_CACHE_GC=40GB \

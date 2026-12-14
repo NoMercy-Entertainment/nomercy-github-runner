@@ -3,8 +3,10 @@ import ctypes
 import os
 from pathlib import Path
 import select
+import sqlite3
 import struct
 import sys
+import time
 
 
 class DatabaseChanges:
@@ -42,6 +44,9 @@ class DatabaseChanges:
             try:
                 self.notifications = select.epoll()
                 self.notifications.register(self.fd, select.EPOLLIN)
+                self.reader = None
+                self._settle_at = None
+                self._open_reader()
             except BaseException:
                 if hasattr(self, "notifications"):
                     self.notifications.close()
@@ -78,19 +83,76 @@ class DatabaseChanges:
             if events:
                 self._refresh_mac_files()
             return bool(events)
-        if not self.notifications.poll(-1 if timeout is None else max(0, timeout)):
-            return False
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while True:
+            until = deadline
+            if self._settle_at is not None and (until is None or self._settle_at < until):
+                until = self._settle_at
+            ready = self.notifications.poll(-1 if until is None else max(0, until - time.monotonic()))
+            if ready and self._linux_changed():
+                return True
+            if self._settle_at is not None and time.monotonic() >= self._settle_at:
+                self._settle_at = None
+                if self.reader is not None and self._version_changed():
+                    return True
+            if deadline is not None and time.monotonic() >= deadline:
+                return False
+
+    def _open_reader(self):
+        # A read/write SQLite connection generates IN_CLOSE_WRITE even for
+        # SELECT. The last close also removes the WAL and shared memory.
+        # Keep a read-only handle (no transaction) and compare data_version
+        # on that same connection only when the kernel signals activity.
+        self._settle_at = None
+        if self.reader is not None:
+            self.reader.close()
+            self.reader = None
+        try:
+            self.reader = sqlite3.connect(self.path.absolute().as_uri() + "?mode=ro",
+                                          uri=True, isolation_level=None, timeout=0.25,
+                                          check_same_thread=False)
+            self.version = self.reader.execute("PRAGMA data_version").fetchone()[0]
+        except sqlite3.Error:
+            # The database may not yet exist or may be getting replaced.
+            if self.reader is not None:
+                self.reader.close()
+                self.reader = None
+
+    def _linux_changed(self):
         events = os.read(self.fd, 65536)
-        offset, changed = 0, False
+        offset, changed, replaced, users = 0, False, False, False
+        base = self.path.name
         while offset < len(events):
             _, mask, _, length = struct.unpack_from("iIII", events, offset)
             name = os.fsdecode(events[offset + 16:offset + 16 + length].split(b"\0", 1)[0])
             offset += 16 + length
             if mask & 0x8000:
                 raise RuntimeError("Database watch was removed")
-            changed |= bool(mask & 0x4000) or name in {
-                self.path.name, self.path.name + "-wal", self.path.name + "-journal", "users.json"}
-        return changed
+            # Queue overflow or a move/create/delete invalidates the handle.
+            replaced |= bool(mask & 0x4000 or (name == base and mask & 0x03C0))
+            users |= name == "users.json"
+            if name in {base, base + "-wal", base + "-journal"}:
+                changed = True
+                # IN_MODIFY may precede publication of SQLite's commit.
+                # A writer can keep its handle open, so a close is not
+                # guaranteed. Recheck once after a real write, never on a
+                # SELECT's close or an idle timeout.
+                if mask & 0x0002:
+                    self._settle_at = time.monotonic() + 0.05
+        if replaced or (changed and self.reader is None):
+            self._open_reader()
+            return True
+        if not changed:
+            return users
+        return self._version_changed() or users
+
+    def _version_changed(self):
+        try:
+            version = self.reader.execute("PRAGMA data_version").fetchone()[0]
+        except sqlite3.Error:
+            return True  # Never hide a possible change on a failed check.
+        previous, self.version = self.version, version
+        return previous != version
 
     def _refresh_mac_files(self):
         # kqueue on a directory sees replacements, but an existing WAL's
@@ -126,6 +188,8 @@ class DatabaseChanges:
         else:
             if hasattr(self, "notifications"):
                 self.notifications.close()
+                if self.reader is not None:
+                    self.reader.close()
             if hasattr(self, "queue"):
                 self.queue.close()
                 for fd, _ in self.mac_files.values():

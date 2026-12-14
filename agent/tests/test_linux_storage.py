@@ -381,6 +381,17 @@ class BoundDocker(FakeDocker):
         return result
 
 
+@pytest.mark.parametrize("memory,protected", [("16g", True), ("8g", True), ("512m", False)])
+def test_managed_units_get_a_soft_reserve_within_their_limit(disk, memory, protected):
+    store, _ = disk
+    docker = BoundDocker()
+    runtime = LinuxContainerRuntime(run=docker, storage=store)
+    runtime.create(RID, {"image": "unit:v1", "disk_limit": MIN_BYTES, "memory": memory})
+    unit = docker.containers[naming.unit_name(RID)]
+    assert unit.get("memory-reservation") == (str(512 * 1024**2) if protected else None)
+    assert unit["memory"] == unit["memory-swap"] == memory
+
+
 def test_runtime_binds_volumes_and_recreate_preserves_work(disk):
     store, commands = disk
     docker = BoundDocker()
