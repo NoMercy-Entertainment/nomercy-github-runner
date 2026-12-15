@@ -57,6 +57,20 @@ from ..jobs import current_job
 from .adopted import Adopted
 from .localfs import df_figures
 
+
+def _io_full_avg60(path="/proc/pressure/io"):
+    """Percentage of the last minute all runnable work stalled on I/O."""
+    try:
+        for line in Path(path).read_text(encoding="ascii").splitlines():
+            if line.startswith("full "):
+                fields = dict(pair.split("=", 1) for pair in line.split()[1:])
+                value = float(fields["avg60"])
+                return value if 0 <= value <= 100 else None
+    except (OSError, KeyError, ValueError):
+        pass
+    return None
+
+
 #: What a heartbeat asks of several units at once: what each may use.
 CAPS_FORMAT = ("{{.Name}}\t{{.HostConfig.CpusetCpus}}\t{{.HostConfig.NanoCpus}}"
                "\t{{.HostConfig.MemorySwap}}\t{{.HostConfig.Memory}}")
@@ -379,6 +393,17 @@ class LinuxContainerRuntime:
                 return name                 # another create won; adopt
             raise RuntimeError(err or out or "docker run failed")
         self._prepare_android_restore(rid)
+        # A cold entrypoint can hold this lock copying the runner for longer
+        # than register's 120s lock wait. Let the copy finish before the
+        # controller mints a token. Older images have no lock. This hint can
+        # time out without turning a successful create into a removal.
+        ok, _, _ = self._run(["exec", name, "sh", "-c",
+                              'lock=/runner/reg/.image.lock; '
+                              '[ ! -f "$lock" ] || flock -s -w 300 8 8<"$lock"'],
+                             timeout=315)
+        if not ok:
+            import logging
+            logging.getLogger(__name__).warning("Image preparation wait failed for %s", rid)
         return name
 
     def _gone(self, rid, wait=None):
@@ -1107,6 +1132,7 @@ class LinuxContainerRuntime:
         if self._readonly_root and self._storage is not None:
             ok, images, _ = self._run(["image", "ls", "--filter", "label=nomercy.federation_guard=1", "--format", "{{.Repository}}:{{.Tag}}"], timeout=30)
         return {"kind": self.kind,
+                "io_full_avg60": _io_full_avg60(),
                 "federation_fork_guard": self._readonly_root and self._storage is not None,
                 "federation_templates": sorted(set(images.splitlines())) if ok and self._readonly_root and self._storage is not None else [],
                 # Any image this engine can pull, so no list: what a unit is

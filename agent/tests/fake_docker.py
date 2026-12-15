@@ -440,6 +440,8 @@ class FakeDocker:
                               f"{name} is not running"
         if cmd == ["python3", "-I", "-B", "-"]:
             return True, '{"status": "not-applicable"}', ""
+        if cmd[:2] == ["sh", "-c"] and "/runner/reg/.image.lock" in cmd[2]:
+            return True, "", ""
         vol_at = {path: vol for vol, path in c["mounts"].items()}
 
         def volume_for(path):

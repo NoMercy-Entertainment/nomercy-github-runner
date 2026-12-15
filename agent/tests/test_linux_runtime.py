@@ -757,6 +757,25 @@ class TestRegistering:
 
 
 class TestWhatItDeclares:
+    def test_only_full_io_stalls_over_the_last_minute_are_reported(self, tmp_path):
+        from agent.runtimes.linux_container import _io_full_avg60
+        path = tmp_path / "io"
+        assert _io_full_avg60(path) is None
+        path.write_text("some avg10=92 avg60=90 avg300=87 total=76\n"
+                        "full avg10=83 avg60=81.43 avg300=79 total=65\n")
+        assert _io_full_avg60(path) == 81.43
+        for value in ("invalid", "nan", "-1", "101"):
+            path.write_text(f"full avg60={value}\n")
+            assert _io_full_avg60(path) is None
+
+    def test_image_copy_wait_is_only_on_cold_create(self, runtime, docker):
+        runtime.create(RID, SPEC)
+        runtime.create(RID, SPEC)
+        waits = [c for c in docker.calls if ".image.lock" in " ".join(c)]
+        assert len(waits) == 1
+        assert waits[0][:4] == ["exec", naming.unit_name(RID), "sh", "-c"]
+        assert "flock -s -w 300" in waits[0][-1]
+
     def test_it_runs_job_containers_and_nested_builds(self, runtime):
         caps = runtime.capabilities()
         assert caps["job_containers"] is True

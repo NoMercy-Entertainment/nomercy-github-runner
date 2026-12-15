@@ -283,12 +283,20 @@ overrides them once a value is set there.
 1. `GET /api/v2/runners/<runner_id>` - read `card.current_operation`,
    `card.last_error`, `card.readiness` and the audit tail.
 2. `GET /api/v2/operations/<operation_id>` - attempts and trace.
-3. Past its deadline, a creation is swept by the reconciler to `failed`
-   with nothing left outside; a removal waiting on the forge
-   (`deregistering`) is retried on every pass and finishes once the forge
-   answers. A registration whose reply was lost is held until it could no
-   longer be in flight (5 min); then, if the forge lists no runner of that
-   name, it is rolled back.
+3. Check the phase and the operation trace. A queued rebuild of a serving
+   runner waits when the worker reports at least 70% full I/O pressure
+   over 60 seconds. Jobs continue. A cold Linux create waits up to five
+   minutes for an in-progress runner image copy before token issuance.
+   Provisioning after removal and initial registration each get a fresh
+   30-minute window. Observations and retries cannot renew that window.
+   A removal waiting on the forge (`deregistering`) retries on each pass.
+   After an unconfirmed registration fails, the controller preserves the
+   redacted error and waits five minutes. It can retry once on the same
+   owned unit if the worker is healthy, intent is unchanged and two fresh
+   forge reads confirm the name is absent. A recorded ID is observed
+   instead. At the deadline the controller rechecks for recovery and
+   runs guarded cleanup. Busy or uncertain registrations stay protected.
+   See the [December 15 incident](incidents/2026-12-15-registration.md).
 4. `POST /api/v2/runners/<runner_id>/actions/repair` with an
    `Idempotency-Key` header forces `failed -> provisioning`. Repair keeps
    what is there - the unit, and a registration the forge still has - and

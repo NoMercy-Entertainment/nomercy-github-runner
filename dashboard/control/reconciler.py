@@ -55,6 +55,10 @@ LEASE_NAME = "reconciler"
 LEASE_SECONDS = 120
 LEASE_RENEW_SECONDS = 30
 
+# During the 2026-12-15 rebuild full I/O pressure exceeded 80%. Hold
+# elective drains while the worker reports sustained, severe contention.
+RECREATE_IO_FULL_PERCENT = 70
+
 #: When scaling down, which runners go first. Cheapest to lose first: a
 #: planned runner exists only on paper, a failed one is not serving anyway.
 #: `busy` is last because it has to be drained before it can go at all.
@@ -94,6 +98,7 @@ class Executor(Protocol):
                   on_placed=None) -> Mapping[str, Any]: ...
     def register(self, spec: Mapping[str, Any],
                  on_registered=None) -> Mapping[str, Any]: ...
+    def can_retry_registration(self, spec, progress) -> bool: ...
     def abandon(self, spec: Mapping[str, Any]) -> tuple: ...
     def start(self, spec: Mapping[str, Any]) -> None: ...
     def stop(self, spec: Mapping[str, Any]) -> None: ...
@@ -470,6 +475,13 @@ class Reconciler:
         if action is None:
             self._queue_cache_budget(spec, report)
             return
+        if (action == "observe" and spec["actual_state"] == "registering"
+                and operation and progress.get("registration_failed_at")
+                and not progress.get("registration_retry_used")
+                and _iso(_now()) < (operation.get("deadline_at") or "")
+                and self._worker_accepts(spec)
+                and self.executor.can_retry_registration(spec, progress)):
+            action = "register"
         if operation and operation["verb"] == "recreate" and action in {"deregister", "remove"}:
             try:
                 self.service.validate_replacement(spec)
@@ -548,8 +560,19 @@ class Reconciler:
         if operation["state"] == "pending":
             first = min([operation] + active, key=lambda o: (o["requested_at"], o["operation_id"]))
             if first["operation_id"] != operation["operation_id"]:
+                self.service.operations.defer(operation["operation_id"])
                 report.held.append((spec["runner_id"], "recreate queued"))
                 return False
+            if spec["actual_state"] in SERVING and spec.get("host_id"):
+                worker = self.service.inventory.get(spec["host_id"]) or {}
+                pressure = (worker.get("capabilities") or {}).get("io_full_avg60")
+                if type(pressure) in (float, int) and RECREATE_IO_FULL_PERCENT <= pressure <= 100:
+                    self.service.operations.defer(operation["operation_id"])
+                    reason = f"recreate held: worker I/O pressure {pressure:.1f}%"
+                    if not operation["trace"][-1]["note"].startswith("recreate held: worker I/O"):
+                        self.service.operations.note(operation["operation_id"], reason)
+                    report.held.append((spec["runner_id"], reason))
+                    return False
             try:
                 self.service.validate_replacement(spec)
             except Exception as error:
@@ -797,9 +820,17 @@ class Reconciler:
             current = self.service.specs.get(spec["runner_id"])
             self.service.specs.update(current["runner_id"], current["spec_version"], last_error=message)
             if operation:
+                # Progress is discarded on close. Keep the redacted initial
+                # cause even when a later deadline sweep ends the operation.
+                failed = {}
+                if step == "register":
+                    self.service.operations.note(operation["operation_id"], text)
+                    if getattr(error, "step", None) == "register":
+                        failed["registration_failed_at"] = _now().timestamp()
                 self.service.operations.merge_progress(operation["operation_id"],
                     lambda progress: dict(progress, rollback_held=text,
-                        rollback_retry_preflight=bool(getattr(error, "retry_preflight", False))))
+                        rollback_retry_preflight=bool(getattr(error, "retry_preflight", False)),
+                        **failed))
             report.held.append((spec["runner_id"], text))
             return
         spec = self.service.specs.get(spec["runner_id"])
@@ -903,8 +934,19 @@ class Reconciler:
         return record
 
     def _do_register(self, spec, operation, report):
-        self._attempt(operation, "registering")
-        spec = self._move(spec, "registering")
+        if spec["actual_state"] == "registering":
+            # Consume the one retry durably before calling the worker. A
+            # controller restart must never turn it into a retry loop.
+            claimed = self.service.operations.merge_progress(operation["operation_id"],
+                lambda progress: dict(progress, registration_retry_used=True))
+            if not claimed:
+                return  # the operation closed during preflight
+            self._attempt(operation, "retrying registration on the same unit")
+        else:
+            self._attempt(operation, "registering")
+            if operation:
+                self.service.operations.begin_creation_phase(operation["operation_id"])
+            spec = self._move(spec, "registering")
         try:
             result = self.executor.register(
                 spec, on_registered=self._recorder(
@@ -1126,6 +1168,8 @@ class Reconciler:
                        "labels", "cache_policy", "runner_group")}
             self.service.specs.update(spec["runner_id"], spec["spec_version"], **fields)
             spec = self.service.specs.get(spec["runner_id"])
+            if operation:
+                self.service.operations.begin_creation_phase(operation["operation_id"])
             self._move(spec, "provisioning", exec_unit_ref=None,
                        registration_id=None, registration_uuid=None)
             self._advance(operation, "rebuilding")
@@ -1136,6 +1180,7 @@ class Reconciler:
 
     def _do_repair(self, spec, operation, report):
         self._attempt(operation, "repairing")
+        self.service.operations.begin_creation_phase(operation["operation_id"])
         self._move(spec, "provisioning", last_error=None)
         report.did("repair", spec["runner_id"])
 

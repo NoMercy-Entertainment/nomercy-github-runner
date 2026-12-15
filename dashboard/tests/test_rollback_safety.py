@@ -193,6 +193,86 @@ def test_a_lost_reply_is_held_when_the_forge_cannot_be_read(world, fleet, monkey
         flow.abandon(service.specs.get(spec["runner_id"]))
 
 
+@pytest.mark.parametrize("reason", ["name", "unknown", "malformed", "late", "missing_unit", "intent"])
+def test_retry_needs_fresh_absence_and_unchanged_intent(world, monkeypatch, reason):
+    service, flow, agent, forges, reconciler = world
+    spec = _lost_reply(world, GH, monkeypatch, attempted_ago=600, registered=False)
+    agent.fail_before_register = False
+    name = spec["display_name"].upper()
+    if reason == "missing_unit":
+        UnitRuntime.units.clear()
+    elif reason == "intent":
+        service.specs.update(spec["runner_id"], spec["spec_version"], desired_state="absent")
+    elif reason == "late":
+        replies = iter([[], [{"name": name}]])
+        monkeypatch.setattr(forges, "records", lambda provider: next(replies))
+    else:
+        records = {"unknown": None, "malformed": [{}], "name": [{"name": name}]}[reason]
+        monkeypatch.setattr(forges, "records", lambda provider: records)
+    reconciler.pass_once()
+    assert not [c for c in agent.calls if c[0] == "register"]
+    assert not [c for c in UnitRuntime.log if c[0] == "remove"]
+    assert not forges.deleted
+
+
+def test_failed_retry_is_bounded_even_across_passes_and_deadline(world, monkeypatch):
+    service, flow, agent, forges, reconciler = world
+    spec = _lost_reply(world, GH, monkeypatch, attempted_ago=600, registered=False)
+    op = spec["current_operation"]
+    before = service.operations.get(op)
+    reconciler.pass_once()
+    assert service.operations.progress(op)["registration_retry_used"]
+    assert service.operations.get(op)["deadline_at"] == before["deadline_at"]
+    agent.fail_before_register = False
+    service.operations.merge_progress(op, lambda progress: dict(
+        progress, registration_failed_at=1, registration_attempted_at=1))
+    passes(service, reconciler, 3)
+    assert not forges.live_handles()
+    expire_deadlines(service)
+    reconciler.pass_once()
+    closed = service.operations.get(op)
+    assert closed["state"] == "failed"
+    assert closed["attempts"] == before["attempts"] + 1
+    assert "the unit did not say how it was registered" in str(closed["trace"])
+    assert len([c for c in UnitRuntime.log if c[0] == "remove"]) == 1
+
+
+def test_slow_rebuild_does_not_consume_registration_time(world, monkeypatch):
+    service, flow, agent, forges, reconciler = world
+    service.scale_up(GH)
+    passes(service, reconciler)
+    rid = the_runner(service)["runner_id"]
+    op = service.recreate(rid)
+    for _ in range(6):
+        reconciler.pass_once()
+        if the_runner(service)["actual_state"] == "removing":
+            break
+    assert the_runner(service)["actual_state"] == "removing"
+    expire_deadlines(service)
+    reconciler.pass_once()
+    assert not service.operations.overdue()
+    reconciler.pass_once()
+    assert the_runner(service)["actual_state"] == "provisioned"
+    expire_deadlines(service)
+    register = agent.register
+    def interrupted(*args):
+        raise RuntimeError("image lock timeout " + args[-1].token)
+    monkeypatch.setattr(agent, "register", interrupted)
+    reconciler.pass_once()
+    assert not service.operations.overdue()
+    assert the_runner(service)["actual_state"] == "registering"
+    monkeypatch.setattr(agent, "register", register)
+    service.operations.merge_progress(op, lambda progress: dict(
+        progress, registration_failed_at=1, registration_attempted_at=1))
+    reconciler.pass_once()
+    assert the_runner(service)["actual_state"] == "idle"
+    closed = service.operations.get(op)
+    assert closed["state"] == "succeeded"
+    assert "image lock timeout [redacted]" in str(closed["trace"])
+    assert "tok-0123456789abcdef" not in str(closed)
+    assert len([c for c in UnitRuntime.log if c[0] == "remove"]) == 1
+
+
 @pytest.mark.parametrize("fleet", [GH, FJ])
 @pytest.mark.parametrize("failure", ["create", "verify"])
 def test_failed_replacement_preserves_previous_data_and_halts_siblings(world, fleet, failure, monkeypatch):

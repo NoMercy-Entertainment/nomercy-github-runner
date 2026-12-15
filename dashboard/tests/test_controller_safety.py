@@ -84,6 +84,26 @@ def test_fleet_recreates_one_at_a_time(world):
     assert sum(c[0] == "remove" for c in executor.calls) == 2
 
 
+def test_io_pressure_holds_queued_rebuilds_before_drain_only(world):
+    service, executor, reconciler = world
+    ops = [service.recreate(s["runner_id"]) for s in serving(world, 2)]
+    with schema.connect(service.specs.path) as c:
+        c.execute("UPDATE operations SET deadline_at='2000-01-01T00:00:00Z' WHERE state='pending'")
+    service.inventory.heartbeat(WORKER, capabilities={"io_full_avg60": 81.43})
+    report = reconciler.pass_once()
+    assert any("I/O pressure" in reason for _, reason in report.held)
+    assert not executor.mutations()
+    assert not service.operations.overdue()
+    service.inventory.heartbeat(WORKER, capabilities={"io_full_avg60": 10.1})
+    reconciler.pass_once()
+    assert [c[0] for c in executor.mutations()] == ["drain"]
+    service.inventory.heartbeat(WORKER, capabilities={"io_full_avg60": 90})
+    for _ in range(9):
+        reconciler.pass_once()
+    assert sorted(service.operations.get(op)["state"] for op in ops) == ["pending", "succeeded"]
+    assert all(s["actual_state"] == "idle" for s in live(service))
+
+
 def test_fleet_cache_clear_takes_one_runner_at_a_time(world):
     """"Clear all cache" asks every idle runner at once; each clear drains
     its runner first, so without turns the whole fleet was out of service

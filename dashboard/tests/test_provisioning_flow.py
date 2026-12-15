@@ -412,6 +412,36 @@ class TestOneCodePathForAllSixCells:
 
 
 class TestDrivenByTheReconciler:
+    @pytest.mark.parametrize("provider,platform_name", sorted(ALL_CELLS))
+    def test_settled_failed_registration_retries_once_on_the_same_unit(
+            self, platform, provider, platform_name, monkeypatch):
+        service, flow, agent, forges = platform
+        fid = fleet_id(provider, platform_name, "x64")
+        service.env.update(BUILT)
+        service.scale_up(fid)
+        reconciler = Reconciler(service, flow)
+        assert not reconciler.pass_once().errors
+        agent.fail_before_register = True
+        reconciler.pass_once()
+        spec = service.specs.list()[0]
+        assert spec["actual_state"] == "registering"
+        op = spec["current_operation"]
+        agent.fail_before_register = False
+        reconciler.pass_once()
+        assert not forges.live_handles()
+        monkeypatch.setattr(flow, "REGISTRATION_SETTLE", 0)
+        Reconciler(service, flow).pass_once()
+        after = service.specs.get(spec["runner_id"])
+        assert after["actual_state"] == "idle"
+        assert after["last_error"] is None
+        assert after["exec_unit_ref"] == spec["exec_unit_ref"]
+        assert forges.live_handles() == [spec["exec_unit_ref"]]
+        assert not any(c[0] == "remove" for c in UnitRuntime.log)
+        closed = service.operations.get(op)
+        assert closed["state"] == "succeeded"
+        assert "reply is unknown" in str(closed["trace"])
+        assert SENTINEL not in str(closed)
+
     def test_a_fleet_comes_up_through_the_real_flow(self, platform):
         service, flow, agent, forges = platform
         reconciler = Reconciler(service, flow)

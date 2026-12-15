@@ -330,8 +330,10 @@ class ProvisioningFlow:
         state = {"host_id": spec.get("host_id"), "ref": self._ref(spec),
                  "plan": None, "registration": {}}
         if spec.get("current_operation"):
-            self.service.operations.merge_progress(spec["current_operation"],
+            progress = self.service.operations.merge_progress(spec["current_operation"],
                 lambda progress: {"registration_attempted": False, **progress})
+            if progress.get("registration_retry_used"):
+                state["retry"] = progress
         hooks = {"register": (lambda: on_registered(
             dict(state["registration"]))) if on_registered else None}
         steps = ("mint_token", "register", "verify_online")
@@ -429,6 +431,10 @@ class ProvisioningFlow:
         remember(plan.token)
 
     def _step_register(self, spec, state):
+        # Minting a new token can take a minute. Check the name and intent
+        # again immediately before dispatching a replacement registration.
+        if "retry" in state and not self._retry_safe(spec, state["retry"]):
+            raise RollbackHeld("register", "registration retry no longer safe; preserving unit")
         state["registration_attempted"] = True
         state["registration_attempted_at"] = at = time.time()
         if spec.get("current_operation"):
@@ -643,10 +649,45 @@ class ProvisioningFlow:
         if not self.quiescent(target):
             raise RollbackHeld("rollback", "worker has not proven the unit stopped; unit and storage are preserved")
 
-    #: How long a registration whose reply was lost may still be completing:
-    #: well past the agent's own bound on a registration (140 s) and the
-    #: template's on its forge call.
+    #: The longest agent registration timeout is five minutes. A retry
+    #: waits this long from the failed reply as well as from dispatch.
     REGISTRATION_SETTLE = 300
+
+    def can_retry_registration(self, spec, progress):
+        """One retry on the existing owned unit after a lost registration.
+
+        A recorded identity is only observed. An adopted or lent runner
+        cannot be re-registered with a fresh local replacement credential.
+        """
+        failed = progress.get("registration_failed_at")
+        if (not isinstance(failed, (int, float)) or time.time() - failed < self.REGISTRATION_SETTLE
+                or not progress.get("registration_attempted")
+                or spec.get("registration_id") or spec.get("registration_uuid")
+                or spec.get("desired_state") != "running" or spec.get("adopt_unit")
+                or (spec.get("capabilities") or {}).get("federation_owned")
+                or not spec.get("exec_unit_ref") or not spec.get("host_id")):
+            return False
+        try:
+            unit = retry.call(retry.agent_fast_for(spec), self._runtime(spec).status, self._ref(spec))
+        except Exception:
+            return False
+        return (unit.exists is True and type(unit.running) is bool
+                and self._retry_safe(spec, progress))
+
+    def _retry_safe(self, spec, progress):
+        from .forge_health import event_marker
+        from .operations import OPEN, _iso, _now
+        if not self._proven_unregistered(spec, progress):
+            return False
+        current = self.service.specs.get(spec["runner_id"])
+        operation = self.service.operations.get(spec["current_operation"])
+        return (operation and operation["state"] in OPEN
+                and _iso(_now()) < (operation.get("deadline_at") or "")
+                and current is not None and current["spec_version"] == spec["spec_version"]
+                and current["actual_state"] == "registering"
+                and event_marker(current) == event_marker(spec)
+                and current.get("current_operation") == spec.get("current_operation")
+                and self.service.inventory.accepts_destructive_verbs(spec["host_id"]))
 
     def _proven_unregistered(self, target, state):
         """Whether a registration whose reply was lost provably never reached
@@ -662,10 +703,11 @@ class ProvisioningFlow:
         if not name:
             return False
         records = self._records(self._provider(target), fresh=True)
-        if records is None:
+        if not isinstance(records, list):
             return False
-        return not any(isinstance(r, dict) and str(r.get("name") or "") == name
-                       for r in records)
+        return all(isinstance(r, dict) and isinstance(r.get("name"), str)
+                   and r["name"].strip() and r["name"].casefold() != name.casefold()
+                   for r in records)
 
     def _undo_remove_unit(self, spec, state):
         """Safe if there is no unit: that is the case 12.5 designs for.

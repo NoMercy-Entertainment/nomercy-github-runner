@@ -188,12 +188,21 @@ class OperationStore:
         (2026-10-23). An operation that has not started is not overdue, so
         while it is held its clock is moved, never shortened.
         """
-        now = now or datetime.now(timezone.utc)
+        self._extend_deadline(operation_id, PENDING, seconds, now)
+
+    def begin_creation_phase(self, operation_id):
+        """Only on entry to provisioning or registration. Time spent waiting
+        for a job, removal or a cold image must not consume the next phase.
+        Observations and retries never reset the clock.
+        """
+        self._extend_deadline(operation_id, RUNNING, DEFAULT_DEADLINE_SECONDS)
+
+    def _extend_deadline(self, operation_id, state, seconds, now=None):
+        deadline = _iso((now or _now()) + timedelta(seconds=seconds))
         with self._conn() as c:
             c.execute("UPDATE operations SET deadline_at = ? WHERE operation_id = ? AND state = ?"
                       " AND (deadline_at IS NULL OR deadline_at < ?)",
-                      (_iso(now + timedelta(seconds=seconds)), operation_id, PENDING,
-                       _iso(now + timedelta(seconds=seconds))))
+                      (deadline, operation_id, state, deadline))
 
     def attempt(self, operation_id, note):
         """Record that work is being tried, and say what.
